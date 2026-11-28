@@ -8,7 +8,7 @@
   "alt_launcher_sha256": "76aca656110a63908f30a07c66c07b25a800b8acb68e2521e028d88b8592cd4c",
   "alt_launcher_url": "https://raw.githubusercontent.com/onlyDNA/the-nest-vanilla-edition/main/release/The%20Nest%20Alt%20Launcher.exe",
   "server_address": "thenestmc.duckdns.org:25565",
-  "generated_at": "2026-11-28T20:03:00Z",
+  "generated_at": "2026-11-28T20:22:30Z",
   "mc_version": "26.3",
   "neoforge_version": "26.3.0.103",
   "asset_index": "34",
@@ -18,8 +18,8 @@
     "resourcepacks",
     "defaultconfigs"
   ],
-  "total_files": 496,
-  "total_bytes": 634845592,
+  "total_files": 502,
+  "total_bytes": 641344544,
   "files": {
     "config/MouseTweaks.cfg": {
       "sha256": "4069ce1a439d8c37453c1b1e9f2037e0942674c7e48723a39b37eab245792ad4",
@@ -518,8 +518,8 @@
       "size": 1452
     },
     "config/modernfix-mixins.properties": {
-      "sha256": "94d65457d8d94236140cda44ff4e372fb1d7438624f8203964a411b704da29b2",
-      "size": 4839
+      "sha256": "b7a3d7844d4d4f144dffac71762f69a4e0a4b44b2d4db20597924affa89dc45e",
+      "size": 5019
     },
     "config/moogs_structures.json": {
       "sha256": "67e258d9bbfe88b87458902f47f1f3e4da91c35ad7413e94f9a93f416d786cc7",
@@ -1001,6 +1001,14 @@
       "sha256": "e67c2ebcf583a3284ef937f0de0b6a323ee7938e8eafcd464891e7c5362f344c",
       "size": 105861
     },
+    "mods/AsyncParticles-26.3.2.3+26.3.jar": {
+      "sha256": "7ff83d61fec8ad68b1b28a39eb7745887db4d854f0525d29634ef9b8046553cd",
+      "size": 1319308
+    },
+    "mods/BadOptimizations-3.0.1-26.1-4.jar": {
+      "sha256": "6dd8ef00b63328f73865a507c90cc99eb4c0963b372e57f9830739981b08abf5",
+      "size": 76190
+    },
     "mods/BetterF3-20.0.0-NeoForge-26.3.jar": {
       "sha256": "d5965c21bb69395342305de917adb29ffb76940da2c6a48c308ece401a3f31af",
       "size": 497214
@@ -1068,6 +1076,10 @@
     "mods/InventoryProfilesNext-neoforge-26.3-2.3.8.jar": {
       "sha256": "5412a1b09a7749995bada42d39182c56713a870f928fa339cff113a05fa908de",
       "size": 1444212
+    },
+    "mods/Ixeris-4.6.11+26.3-neoforge.jar": {
+      "sha256": "5599dbb77fc396ff8050491ff828c71260923dc8d82766651a81becc29987fc9",
+      "size": 693166
     },
     "mods/Jade-mc26.3-NeoForge-26.3.5.jar": {
       "sha256": "c981ed9ad46613d0805dd10a435190d92e6850a61df3c5f4f6d653e24ef0b712",
@@ -1225,6 +1237,10 @@
       "sha256": "0f58abd60d8f0f6cfd166221db41ed3ab8e306ad5d0d513fea7b020d92ad93c7",
       "size": 22082430
     },
+    "mods/c2me-neoforge-mc26.3-0.4.2-alpha.0.110.jar": {
+      "sha256": "00753aca7152a7d27ab22f9d8d46024273cf4c077428eedcefc6bea29adab38b",
+      "size": 4119030
+    },
     "mods/chat_heads-1.3.2-neoforge-26.3.jar": {
       "sha256": "17b67ed8dc865cf63abb55f52e29bcc86b206b0b2d11efae66b188b347d34b24",
       "size": 101599
@@ -1352,6 +1368,10 @@
     "mods/fancymenu_neoforge_3.10.0_MC_26.3.jar": {
       "sha256": "add232963c74c6a6ab961fa3787fdc1f00fe35d4730c1201ca54348661975029",
       "size": 36535556
+    },
+    "mods/fast-ip-ping-v1.0.12-mc26.3.jar": {
+      "sha256": "088b5168cdd8cd0655bcb503efcba803d2dee0ba12c275908dad49f013229130",
+      "size": 11310
     },
     "mods/ferritecore-9.0.0-neoforge.jar": {
       "sha256": "a3292dadb1caf7ad220d3a4b68abff2ad58592ddd372160f9cf66c57d159b539",
@@ -1504,6 +1524,10 @@
     "mods/moreconcrete-neoforge-1.7.0-26.3.jar": {
       "sha256": "eaf13047c7e6aba29deb93ca37ca9c344757690274fba10e3f9814d0a881ffd9",
       "size": 385471
+    },
+    "mods/moreculling-neoforge-26.3-1.9.2.jar": {
+      "sha256": "941f57bf4d5d58a2126e9af87f6c8a62494908e8a9566a1b463533317fedc948",
+      "size": 279768
     },
     "mods/morefrogs-neoforge-26.3-1.26.10.1.jar": {
       "sha256": "5e5cb705289c3c2e3b7c7337be368cc332d62b55056208bae928b626ff020b6b",
