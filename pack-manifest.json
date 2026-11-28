@@ -8,7 +8,7 @@
   "alt_launcher_sha256": "76aca656110a63908f30a07c66c07b25a800b8acb68e2521e028d88b8592cd4c",
   "alt_launcher_url": "https://raw.githubusercontent.com/onlyDNA/the-nest-vanilla-edition/main/release/The%20Nest%20Alt%20Launcher.exe",
   "server_address": "thenestmc.duckdns.org:25565",
-  "generated_at": "2026-11-28T21:49:18Z",
+  "generated_at": "2026-11-28T23:12:49Z",
   "mc_version": "26.3",
   "neoforge_version": "26.3.0.103",
   "asset_index": "34",
@@ -18,8 +18,8 @@
     "resourcepacks",
     "defaultconfigs"
   ],
-  "total_files": 501,
-  "total_bytes": 640660386,
+  "total_files": 502,
+  "total_bytes": 642693163,
   "files": {
     "config/MouseTweaks.cfg": {
       "sha256": "4069ce1a439d8c37453c1b1e9f2037e0942674c7e48723a39b37eab245792ad4",
@@ -1356,6 +1356,10 @@
     "mods/epherolib-neoforge-26.3-1.3.0.jar": {
       "sha256": "c7965e5cf81e265e7e89d6746d940d5e0a2bf76d279591bc908c3401e353a0c9",
       "size": 744120
+    },
+    "mods/exposure-neoforge-26.3-26.3.1.jar": {
+      "sha256": "3e6bd6a2fdf015ad901ca78b5cdb480f0d1895a5d5804877961f08b8767e62c1",
+      "size": 2032777
     },
     "mods/factory_blocks-neoforge-1.4.2+mc26.3.jar": {
       "sha256": "d199400ed0ac7e6e62978afe8dd1bf79e30ac28010ab7029ee02b466aaf8d71d",
