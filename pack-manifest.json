@@ -8,7 +8,7 @@
   "alt_launcher_sha256": "76aca656110a63908f30a07c66c07b25a800b8acb68e2521e028d88b8592cd4c",
   "alt_launcher_url": "https://raw.githubusercontent.com/onlyDNA/the-nest-vanilla-edition/main/release/The%20Nest%20Alt%20Launcher.exe",
   "server_address": "thenestmc.duckdns.org:25565",
-  "generated_at": "2026-11-28T23:12:49Z",
+  "generated_at": "2026-11-28T23:33:51Z",
   "mc_version": "26.3",
   "neoforge_version": "26.3.0.103",
   "asset_index": "34",
@@ -19,7 +19,7 @@
     "defaultconfigs"
   ],
   "total_files": 502,
-  "total_bytes": 642693163,
+  "total_bytes": 642679070,
   "files": {
     "config/MouseTweaks.cfg": {
       "sha256": "4069ce1a439d8c37453c1b1e9f2037e0942674c7e48723a39b37eab245792ad4",
@@ -1538,8 +1538,8 @@
       "size": 163378
     },
     "mods/music_disc_maker-3.1.4-neoforge-26.3.jar": {
-      "sha256": "1ca3ad8d31b99535168aaa5eee82671db1f03f582ab1946281d835a249421c01",
-      "size": 35731077
+      "sha256": "cbef67679b4605f4cc1176bd948c47027dd0584f5f0176aed6978fced70e4a7e",
+      "size": 35716984
     },
     "mods/naturalist-2.0.7-neoforge-26.3.jar": {
       "sha256": "f85d8823002483a9d2822d2fd9f3cb880809d4c2eabf1cf19e24d6a14e2874e9",
