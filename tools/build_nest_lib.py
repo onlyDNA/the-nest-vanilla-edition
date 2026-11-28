@@ -511,7 +511,11 @@ public final class NestUrlUtil {
 
         String lower = s.toLowerCase(Locale.ROOT);
         if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
-            if (lower.startsWith("youtube.com/") || lower.startsWith("www.youtube.com/")
+            if (lower.startsWith("127.0.0.1:") || lower.startsWith("127.0.0.1/") || "127.0.0.1".equals(lower)
+                    || lower.startsWith("localhost:") || lower.startsWith("localhost/") || "localhost".equals(lower)
+                    || lower.startsWith("[::1]:") || lower.startsWith("[::1]/") || "[::1]".equals(lower)) {
+                s = "http://" + s;
+            } else if (lower.startsWith("youtube.com/") || lower.startsWith("www.youtube.com/")
                     || lower.startsWith("youtu.be/") || lower.startsWith("m.youtube.com/")
                     || lower.startsWith("twitch.tv/") || lower.startsWith("www.twitch.tv/")
                     || lower.startsWith("i.imgur.com/") || lower.startsWith("cdn.")
@@ -536,15 +540,59 @@ public final class NestUrlUtil {
 
         String host = uri.getHost();
         if (host == null || host.isBlank()) return "";
-        if (!allowLocalNetwork && isLocalOrMetadataHost(host)) {
+        if (isMetadataOrUnspecifiedHost(host)) {
+            return "";
+        }
+        // Loopback streaming servers (e.g. Stremio http://127.0.0.1:11470/...) only target the
+        // viewer's own machine, so allow them even when allowLocalNetwork (LAN) is false.
+        if (!allowLocalNetwork && !isLoopbackHost(host) && isLocalOrMetadataHost(host)) {
             return "";
         }
         return uri.toASCIIString();
     }
 
+    public static boolean isMetadataOrUnspecifiedHost(String host) {
+        if (host == null || host.isBlank()) return true;
+        String h = unwrapHost(host);
+        if ("0.0.0.0".equals(h) || "169.254.169.254".equals(h) || "metadata.google.internal".equals(h)
+                || h.endsWith(".internal")) {
+            return true;
+        }
+        try {
+            if (Character.isDigit(h.charAt(0)) || h.indexOf(':') >= 0) {
+                InetAddress addr = InetAddress.getByName(h);
+                return addr.isAnyLocalAddress() || addr.isLinkLocalAddress();
+            }
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
+    public static boolean isLoopbackHost(String host) {
+        if (host == null || host.isBlank()) return false;
+        String h = unwrapHost(host);
+        if ("localhost".equals(h) || h.endsWith(".localhost") || "127.0.0.1".equals(h) || "::1".equals(h)) {
+            return true;
+        }
+        try {
+            if (Character.isDigit(h.charAt(0)) || h.indexOf(':') >= 0) {
+                InetAddress addr = InetAddress.getByName(h);
+                return addr.isLoopbackAddress();
+            }
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
+    private static String unwrapHost(String host) {
+        String h = host.trim().toLowerCase(Locale.ROOT);
+        if (h.startsWith("[") && h.endsWith("]") && h.length() > 2) {
+            h = h.substring(1, h.length() - 1);
+        }
+        return h;
+    }
+
     public static boolean isLocalOrMetadataHost(String host) {
-        String h = host.toLowerCase(Locale.ROOT);
-        if ("localhost".equals(h) || h.endsWith(".local") || h.endsWith(".internal")
+        String h = unwrapHost(host);
+        if ("localhost".equals(h) || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal")
                 || "127.0.0.1".equals(h) || "0.0.0.0".equals(h) || "::1".equals(h)
                 || "169.254.169.254".equals(h)) {
             return true;

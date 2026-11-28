@@ -1534,7 +1534,7 @@ public final class NestScreensClient {
     public static int idleUnloadMs = 6000;
     public static int maxResolutionCap = 720;
     public static int maxVideoFps = 30;
-    public static boolean allowLocalUrls = false;
+    public static boolean allowLocalUrls = true;
     public static boolean clientGlobalMute = false;
     private static volatile Thread renderThread;
 
@@ -1557,7 +1557,7 @@ public final class NestScreensClient {
                 .def("idleUnloadSeconds", 6)
                 .def("maxResolutionCap", 720)
                 .def("maxVideoFps", 30)
-                .def("allowLocalUrls", false)
+                .def("allowLocalUrls", true)
                 .def("clientGlobalMute", false);
         cfg.loadOrCreate("The Nest Screens Client Optimization Settings");
         maxConcurrentPlayers = cfg.getInt("maxConcurrentPlayers", 4, 1, 16);
@@ -1565,7 +1565,7 @@ public final class NestScreensClient {
         idleUnloadMs = cfg.getInt("idleUnloadSeconds", 6, 2, 60) * 1000;
         maxResolutionCap = cfg.getInt("maxResolutionCap", 720, 240, 1080);
         maxVideoFps = cfg.getInt("maxVideoFps", 30, 10, 60);
-        allowLocalUrls = cfg.getBool("allowLocalUrls", false);
+        allowLocalUrls = cfg.getBool("allowLocalUrls", true);
         clientGlobalMute = cfg.getBool("clientGlobalMute", false);
 
         modBus.addListener(NestScreensClient::registerRenderers);
@@ -1857,7 +1857,7 @@ public final class NestMediaSession {
         try {
             NestScreensMod.LOGGER.info("[NestScreens/WaterMedia] Loading {} -> {}", pos.toShortString(), cleanUrl);
             MRL mrl = PlayerAPI.mrl(cleanUrl);
-            if (mrl.status() == MRL.Status.EXPIRED || mrl.status() == MRL.Status.ERROR) {
+            if (mrl.status() != MRL.Status.LOADED && mrl.status() != MRL.Status.FETCHING) {
                 mrl = mrl.reload();
             }
             mrl.await(30_000L);
@@ -1868,7 +1868,8 @@ public final class NestMediaSession {
                 String msg = ex != null && ex.getMessage() != null ? ex.getMessage() : ("MRL " + mrl.status());
                 NestScreensMod.LOGGER.warn("[NestScreens/WaterMedia] MRL failed for {}: {}", cleanUrl, msg);
                 this.status = Status.ERROR;
-                this.statusDetail = "Unavailable";
+                this.statusDetail = msg.contains("HTTP ") ? msg.substring(msg.indexOf("HTTP "), Math.min(msg.length(), msg.indexOf("HTTP ") + 10)).trim()
+                        : (mrl.status() == MRL.Status.FETCHING ? "Timed out" : "Unavailable");
                 return;
             }
 
