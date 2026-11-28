@@ -8,7 +8,7 @@
   "alt_launcher_sha256": "76aca656110a63908f30a07c66c07b25a800b8acb68e2521e028d88b8592cd4c",
   "alt_launcher_url": "https://raw.githubusercontent.com/onlyDNA/the-nest-vanilla-edition/main/release/The%20Nest%20Alt%20Launcher.exe",
   "server_address": "thenestmc.duckdns.org:25565",
-  "generated_at": "2026-11-25T17:51:14Z",
+  "generated_at": "2026-11-28T20:03:00Z",
   "mc_version": "26.3",
   "neoforge_version": "26.3.0.103",
   "asset_index": "34",
@@ -18,8 +18,8 @@
     "resourcepacks",
     "defaultconfigs"
   ],
-  "total_files": 492,
-  "total_bytes": 478959315,
+  "total_files": 496,
+  "total_bytes": 634845592,
   "files": {
     "config/MouseTweaks.cfg": {
       "sha256": "4069ce1a439d8c37453c1b1e9f2037e0942674c7e48723a39b37eab245792ad4",
@@ -1525,9 +1525,17 @@
       "sha256": "245a35597c42bfb7bfce2ab0f785ea60fe4706af58264f268c043b21d61edb81",
       "size": 40450
     },
+    "mods/nest_lib-1.0.0-neoforge-26.3.jar": {
+      "sha256": "ad54887ab39807e04050814cbe78eb61a1c263ed9322be0cf50fa8ed44b8d4dd",
+      "size": 49686
+    },
     "mods/nest_revive-1.0.0-neoforge-26.3.jar": {
       "sha256": "e00fd020376c8011bda46d2b73e41822f6024f8ce5966501f05e88802355e2b8",
       "size": 39104
+    },
+    "mods/nest_screens-1.0.0-neoforge-26.3.jar": {
+      "sha256": "bf90196224ff063ea56413cc61786e90952114bfb4ffb0cae2e3e6ecdb3776cd",
+      "size": 68399
     },
     "mods/nest_talklines-1.0.0-neoforge-26.3.jar": {
       "sha256": "41e1567d081ebef2e55e76254003036ac2e0f36cd7a856daa281089d13903671",
@@ -1676,6 +1684,15 @@
     "mods/walllanterns-3.5.1.jar": {
       "sha256": "b4acbf0764907e972c295415a594c53ed51d3452ea19e71984839d32f70bc591",
       "size": 61553
+    },
+    "mods/watermedia-3.0.3.jar": {
+      "sha256": "e30dc528351b897999f8cbd99f3e73a4e3cec02c6e54f51eaf15b91a09ea1fc2",
+      "size": 3455157
+    },
+    "mods/watermedia_binaries-3.0.3.jar": {
+      "sha256": "a8b2a3404258998e2f2bf8dc000026f0e74cf8afc42100c4239350ba0d17d636",
+      "size": 152313035,
+      "url": "https://cdn.modrinth.com/data/4997XcoK/versions/AnGvGsnj/watermedia_binaries-3.0.3.jar"
     },
     "mods/waveycapes-neoforge-1.11.3-mc26.3.jar": {
       "sha256": "ffc37269f66ca7023b9d5434d0d6f7581354967266d734a5a121d6a54ce843a0",

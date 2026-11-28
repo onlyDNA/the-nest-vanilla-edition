@@ -25,6 +25,10 @@ SKIP_FILES = {
     "desktop.ini",
 }
 SKIP_EXTS = (".bak", ".tmp", ".log")
+# Optional CDN overrides for any oversized pack file >= 95 MB
+EXTERNAL_LARGE_URLS: dict[str, str] = {
+    "mods/watermedia_binaries-3.0.3.jar": "https://cdn.modrinth.com/data/4997XcoK/versions/AnGvGsnj/watermedia_binaries-3.0.3.jar",
+}
 
 
 def sha256_file(path: str) -> str:
@@ -68,11 +72,19 @@ def sync_pack() -> dict:
                 rel = os.path.relpath(src_file, LIVE_INSTANCE).replace("\\", "/")
                 if should_skip(rel):
                     continue
+                size = os.path.getsize(src_file)
+                total_bytes += size
+                ext_url = EXTERNAL_LARGE_URLS.get(rel)
+                if ext_url:
+                    files_meta[rel] = {
+                        "sha256": sha256_file(src_file),
+                        "size": size,
+                        "url": ext_url,
+                    }
+                    continue
                 dst_file = os.path.join(PACK_DIR, rel.replace("/", os.sep))
                 os.makedirs(os.path.dirname(dst_file), exist_ok=True)
                 shutil.copy2(src_file, dst_file)
-                size = os.path.getsize(dst_file)
-                total_bytes += size
                 files_meta[rel] = {
                     "sha256": sha256_file(dst_file),
                     "size": size,
