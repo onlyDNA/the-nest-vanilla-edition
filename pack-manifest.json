@@ -8,7 +8,7 @@
   "alt_launcher_sha256": "76aca656110a63908f30a07c66c07b25a800b8acb68e2521e028d88b8592cd4c",
   "alt_launcher_url": "https://raw.githubusercontent.com/onlyDNA/the-nest-vanilla-edition/main/release/The%20Nest%20Alt%20Launcher.exe",
   "server_address": "thenestmc.duckdns.org:25565",
-  "generated_at": "2026-11-28T20:57:08Z",
+  "generated_at": "2026-11-28T21:38:13Z",
   "mc_version": "26.3",
   "neoforge_version": "26.3.0.103",
   "asset_index": "34",
@@ -18,8 +18,8 @@
     "resourcepacks",
     "defaultconfigs"
   ],
-  "total_files": 502,
-  "total_bytes": 641344506,
+  "total_files": 501,
+  "total_bytes": 640659724,
   "files": {
     "config/MouseTweaks.cfg": {
       "sha256": "4069ce1a439d8c37453c1b1e9f2037e0942674c7e48723a39b37eab245792ad4",
@@ -1077,10 +1077,6 @@
       "sha256": "5412a1b09a7749995bada42d39182c56713a870f928fa339cff113a05fa908de",
       "size": 1444212
     },
-    "mods/Ixeris-4.6.11+26.3-neoforge.jar": {
-      "sha256": "5599dbb77fc396ff8050491ff828c71260923dc8d82766651a81becc29987fc9",
-      "size": 693166
-    },
     "mods/Jade-mc26.3-NeoForge-26.3.5.jar": {
       "sha256": "c981ed9ad46613d0805dd10a435190d92e6850a61df3c5f4f6d653e24ef0b712",
       "size": 1084541
@@ -1558,8 +1554,8 @@
       "size": 39104
     },
     "mods/nest_screens-1.0.0-neoforge-26.3.jar": {
-      "sha256": "bf90196224ff063ea56413cc61786e90952114bfb4ffb0cae2e3e6ecdb3776cd",
-      "size": 68399
+      "sha256": "f7124ad9b5fe5dc4a772528e02df6ea485c2e22b2840af189bce92f5c73d493e",
+      "size": 76783
     },
     "mods/nest_talklines-1.0.0-neoforge-26.3.jar": {
       "sha256": "41e1567d081ebef2e55e76254003036ac2e0f36cd7a856daa281089d13903671",

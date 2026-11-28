@@ -191,6 +191,7 @@ import com.thenest.lib.registry.NestCreativeTab;
 import com.thenest.screens.net.OpenScreenGuiPayload;
 import com.thenest.screens.net.ReportDurationPayload;
 import com.thenest.screens.net.ScreenActionPayload;
+import com.thenest.screens.net.ScreenInteractPayload;
 import com.thenest.screens.net.SyncScreenPayload;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.neoforged.bus.api.IEventBus;
@@ -229,6 +230,7 @@ public final class NestScreensMod {
         PayloadRegistrar reg = event.registrar("1").optional();
         OpenScreenGuiPayload.registerInto(reg);
         ScreenActionPayload.registerInto(reg);
+        ScreenInteractPayload.registerInto(reg);
         SyncScreenPayload.registerInto(reg);
         ReportDurationPayload.registerInto(reg);
     }
@@ -422,6 +424,161 @@ public record ScreenStateData(
 
     public float offsetZBlocks() {
         return NestMath.clamp(offsetZ10, -80, 80) / 10.0f;
+    }
+}
+"""
+
+FILES["com/thenest/screens/common/ScreenGeometry.java"] = """package com.thenest.screens.common;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.phys.Vec3;
+
+/**
+ * Exact 3D oriented screen-panel geometry matching MediaScreenRenderer.submit().
+ * Allows interacting with any point or corner of a resized/offset/tilted screen.
+ */
+public final class ScreenGeometry {
+    private ScreenGeometry() {}
+
+    public static float yRotDeg(Direction facing) {
+        return switch (facing) {
+            case SOUTH -> 0.0f;
+            case WEST -> -90.0f;
+            case NORTH -> 180.0f;
+            case EAST -> 90.0f;
+            default -> 0.0f;
+        };
+    }
+
+    /**
+     * Returns hit distance t >= 0 along (eye + dir * t) against the oriented screen panel,
+     * or -1.0 if missed or farther than maxDist.
+     */
+    public static double raycastPanel(BlockPos pos, Direction facing, boolean projector, ScreenStateData d,
+                                      Vec3 eye, Vec3 dir, double maxDist) {
+        if (d == null) return -1.0;
+
+        // Pivot at block center
+        double px = eye.x - (pos.getX() + 0.5);
+        double py = eye.y - (pos.getY() + 0.5);
+        double pz = eye.z - (pos.getZ() + 0.5);
+
+        // Inverse Y rotation (-yRotDeg)
+        double radY = Math.toRadians(-yRotDeg(facing));
+        double cy = Math.cos(radY);
+        double sy = Math.sin(radY);
+        double ox1 = px * cy + pz * sy;
+        double oy1 = py;
+        double oz1 = -px * sy + pz * cy;
+
+        double dx1 = dir.x * cy + dir.z * sy;
+        double dy1 = dir.y;
+        double dz1 = -dir.x * sy + dir.z * cy;
+
+        // Subtract screen local translation
+        ox1 -= d.offsetXBlocks();
+        oy1 -= d.offsetYBlocks();
+        oz1 -= d.offsetZBlocks();
+
+        // Inverse X pitch rotation (-pitchDeg)
+        double lx = ox1, ly = oy1, lz = oz1;
+        double ldx = dx1, ldy = dy1, ldz = dz1;
+        if (d.pitchDeg() != 0) {
+            double radX = Math.toRadians(-d.pitchDeg());
+            double cx = Math.cos(radX);
+            double sx = Math.sin(radX);
+            ly = oy1 * cx - oz1 * sx;
+            lz = oy1 * sx + oz1 * cx;
+            ldy = dy1 * cx - dz1 * sx;
+            ldz = dy1 * sx + dz1 * cx;
+        }
+
+        double baseZ = projector ? 0.0 : -0.24;
+        double halfW = d.widthBlocks() * 0.5 + 0.06;
+        double halfH = d.heightBlocks() * 0.5 + 0.06;
+        double minX = -halfW, maxX = halfW;
+        double minY = -halfH, maxY = halfH;
+        double minZ = baseZ - 0.06, maxZ = baseZ + 0.06;
+
+        double tMin = 0.0;
+        double tMax = maxDist;
+
+        // X slab
+        if (Math.abs(ldx) < 1e-8) {
+            if (lx < minX || lx > maxX) return -1.0;
+        } else {
+            double inv = 1.0 / ldx;
+            double t1 = (minX - lx) * inv;
+            double t2 = (maxX - lx) * inv;
+            if (t1 > t2) { double tmp = t1; t1 = t2; t2 = tmp; }
+            tMin = Math.max(tMin, t1);
+            tMax = Math.min(tMax, t2);
+            if (tMin > tMax) return -1.0;
+        }
+
+        // Y slab
+        if (Math.abs(ldy) < 1e-8) {
+            if (ly < minY || ly > maxY) return -1.0;
+        } else {
+            double inv = 1.0 / ldy;
+            double t1 = (minY - ly) * inv;
+            double t2 = (maxY - ly) * inv;
+            if (t1 > t2) { double tmp = t1; t1 = t2; t2 = tmp; }
+            tMin = Math.max(tMin, t1);
+            tMax = Math.min(tMax, t2);
+            if (tMin > tMax) return -1.0;
+        }
+
+        // Z slab
+        if (Math.abs(ldz) < 1e-8) {
+            if (lz < minZ || lz > maxZ) return -1.0;
+        } else {
+            double inv = 1.0 / ldz;
+            double t1 = (minZ - lz) * inv;
+            double t2 = (maxZ - lz) * inv;
+            if (t1 > t2) { double tmp = t1; t1 = t2; t2 = tmp; }
+            tMin = Math.max(tMin, t1);
+            tMax = Math.min(tMax, t2);
+            if (tMin > tMax) return -1.0;
+        }
+
+        return (tMax >= 0.0 && tMin <= maxDist) ? Math.max(0.0, tMin) : -1.0;
+    }
+
+    /**
+     * Closest Euclidean distance from world point to the oriented screen panel box.
+     */
+    public static double distanceToPanel(BlockPos pos, Direction facing, boolean projector, ScreenStateData d, Vec3 worldPt) {
+        if (d == null) return Double.MAX_VALUE;
+
+        double px = worldPt.x - (pos.getX() + 0.5);
+        double py = worldPt.y - (pos.getY() + 0.5);
+        double pz = worldPt.z - (pos.getZ() + 0.5);
+
+        double radY = Math.toRadians(-yRotDeg(facing));
+        double cy = Math.cos(radY);
+        double sy = Math.sin(radY);
+        double ox1 = px * cy + pz * sy - d.offsetXBlocks();
+        double oy1 = py - d.offsetYBlocks();
+        double oz1 = -px * sy + pz * cy - d.offsetZBlocks();
+
+        double lx = ox1, ly = oy1, lz = oz1;
+        if (d.pitchDeg() != 0) {
+            double radX = Math.toRadians(-d.pitchDeg());
+            double cx = Math.cos(radX);
+            double sx = Math.sin(radX);
+            ly = oy1 * cx - oz1 * sx;
+            lz = oy1 * sx + oz1 * cx;
+        }
+
+        double baseZ = projector ? 0.0 : -0.24;
+        double halfW = d.widthBlocks() * 0.5 + 0.06;
+        double halfH = d.heightBlocks() * 0.5 + 0.06;
+        double dx = Math.max(0.0, Math.abs(lx) - halfW);
+        double dy = Math.max(0.0, Math.abs(ly) - halfH);
+        double dz = Math.max(0.0, Math.abs(lz - baseZ) - 0.06);
+        return Math.sqrt(dx * dx + dy * dy + dz * dz);
     }
 }
 """
@@ -1211,6 +1368,99 @@ public record ScreenActionPayload(BlockPos pos, String action, int intArg, Scree
 }
 """
 
+FILES["com/thenest/screens/net/ScreenInteractPayload.java"] = """package com.thenest.screens.net;
+
+import com.thenest.lib.net.NestNet;
+import com.thenest.screens.ModContent;
+import com.thenest.screens.NestScreensMod;
+import com.thenest.screens.common.MediaScreenBlock;
+import com.thenest.screens.common.ScreenBlockEntity;
+import com.thenest.screens.common.ScreenGeometry;
+import io.netty.buffer.ByteBuf;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.codec.ByteBufCodecs;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.level.block.state.BlockState;
+import net.neoforged.neoforge.network.handling.IPayloadContext;
+import net.neoforged.neoforge.network.registration.PayloadRegistrar;
+
+public record ScreenInteractPayload(BlockPos pos, boolean sneaking) implements CustomPacketPayload {
+    public static final Type<ScreenInteractPayload> TYPE =
+            new Type<>(Identifier.fromNamespaceAndPath(NestScreensMod.MODID, "screen_interact"));
+
+    public static final StreamCodec<ByteBuf, ScreenInteractPayload> CODEC = StreamCodec.composite(
+            BlockPos.STREAM_CODEC, ScreenInteractPayload::pos,
+            ByteBufCodecs.BOOL, ScreenInteractPayload::sneaking,
+            ScreenInteractPayload::new
+    );
+
+    @Override
+    public Type<? extends CustomPacketPayload> type() {
+        return TYPE;
+    }
+
+    public static void registerInto(PayloadRegistrar reg) {
+        reg.playToServer(TYPE, CODEC, ScreenInteractPayload::handleServer);
+    }
+
+    private static void handleServer(ScreenInteractPayload payload, IPayloadContext ctx) {
+        if (!(ctx.player() instanceof ServerPlayer sp)) return;
+        ctx.enqueueWork(() -> {
+            BlockPos p = payload.pos();
+            if (!sp.level().isLoaded(p)) return;
+            if (!(sp.level().getBlockEntity(p) instanceof ScreenBlockEntity be)) return;
+
+            BlockState bs = sp.level().getBlockState(p);
+            Direction facing = bs.hasProperty(MediaScreenBlock.FACING) ? bs.getValue(MediaScreenBlock.FACING) : Direction.NORTH;
+            boolean projector = (bs.getBlock() instanceof MediaScreenBlock msb) && msb.isProjector();
+            double dist = ScreenGeometry.distanceToPanel(p, facing, projector, be.snapshot(), sp.getEyePosition());
+            if (dist > sp.blockInteractionRange() + 2.5) return;
+
+            if (!be.canInteract(sp)) {
+                sp.sendSystemMessage(Component.literal("§c[NestScreens] Locked by " + be.getOwnerName() + "."));
+                return;
+            }
+
+            ItemStack main = sp.getItemInHand(InteractionHand.MAIN_HAND);
+            if (main.is(ModContent.MEDIA_REMOTE_ITEM.get())) {
+                if (payload.sneaking()) {
+                    CustomData.update(DataComponents.CUSTOM_DATA, main, tag -> {
+                        tag.putInt("ScreenX", p.getX());
+                        tag.putInt("ScreenY", p.getY());
+                        tag.putInt("ScreenZ", p.getZ());
+                        tag.putString("ScreenDim", sp.level().dimension().identifier().toString());
+                    });
+                    sp.sendSystemMessage(Component.literal("§a[NestScreens] Remote paired to (" + p.getX() + ", " + p.getY() + ", " + p.getZ() + ")."));
+                } else {
+                    NestNet.sendToPlayer(sp, new OpenScreenGuiPayload(p, be.snapshot()));
+                }
+                return;
+            }
+
+            if (payload.sneaking()) {
+                if (!be.getUrl().isEmpty()) {
+                    be.togglePlayPause(sp);
+                    sp.sendSystemMessage(Component.literal(be.isPaused() ? "§e[NestScreens] Paused." : "§a[NestScreens] Playing."));
+                } else {
+                    NestNet.sendToPlayer(sp, new OpenScreenGuiPayload(p, be.snapshot()));
+                }
+            } else {
+                NestNet.sendToPlayer(sp, new OpenScreenGuiPayload(p, be.snapshot()));
+            }
+        });
+    }
+}
+"""
+
 FILES["com/thenest/screens/net/ReportDurationPayload.java"] = """package com.thenest.screens.net;
 
 import com.thenest.lib.net.NestNet;
@@ -1263,16 +1513,19 @@ public record ReportDurationPayload(BlockPos pos, long durationMs, String url) i
 # 8. Client Config & Bootstrap
 FILES["com/thenest/screens/client/NestScreensClient.java"] = """package com.thenest.screens.client;
 
+import com.thenest.lib.client.NestClientNet;
 import com.thenest.lib.util.NestConfig;
 import com.thenest.screens.ModContent;
 import com.thenest.screens.common.ScreenBlockEntity;
 import com.thenest.screens.common.ScreenStateData;
+import com.thenest.screens.net.ScreenInteractPayload;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.EntityRenderersEvent;
+import net.neoforged.neoforge.client.event.InputEvent;
 import net.neoforged.neoforge.common.NeoForge;
 
 public final class NestScreensClient {
@@ -1318,6 +1571,7 @@ public final class NestScreensClient {
         modBus.addListener(NestScreensClient::registerRenderers);
         NeoForge.EVENT_BUS.addListener(NestScreensClient::onClientTick);
         NeoForge.EVENT_BUS.addListener(NestScreensClient::onLoggingOut);
+        NeoForge.EVENT_BUS.addListener(NestScreensClient::onInteractionKey);
         Runtime.getRuntime().addShutdownHook(new Thread(ClientMediaManager::releaseAll, "NestScreens-Shutdown"));
     }
 
@@ -1327,6 +1581,19 @@ public final class NestScreensClient {
 
     private static void onClientTick(ClientTickEvent.Post event) {
         ClientMediaManager.tickAll();
+        ClientMediaManager.updateHoveredScreen();
+    }
+
+    private static void onInteractionKey(InputEvent.InteractionKeyMappingTriggered event) {
+        if (!event.isUseItem()) return;
+        Minecraft mc = Minecraft.getInstance();
+        if ((mc.gui != null && mc.gui.screen() != null) || mc.level == null || mc.player == null) return;
+        BlockPos hitPos = ClientMediaManager.pickCrosshairScreen(mc);
+        if (hitPos != null) {
+            NestClientNet.sendToServer(new ScreenInteractPayload(hitPos, mc.player.isShiftKeyDown()));
+            event.setCanceled(true);
+            event.setSwingHand(true);
+        }
     }
 
     private static void onLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
@@ -1722,11 +1989,14 @@ import com.thenest.lib.util.NestUrlUtil;
 import com.thenest.screens.NestScreensMod;
 import com.thenest.screens.common.MediaScreenBlock;
 import com.thenest.screens.common.ScreenBlockEntity;
+import com.thenest.screens.common.ScreenGeometry;
 import com.thenest.screens.common.ScreenStateData;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
@@ -1740,8 +2010,51 @@ import java.util.concurrent.atomic.AtomicInteger;
 public final class ClientMediaManager {
     private static final Map<BlockPos, ManagedScreen> SCREENS = new ConcurrentHashMap<>();
     private static final AtomicInteger TEX_SEQ = new AtomicInteger(1);
+    private static volatile BlockPos hoveredScreenPos = null;
 
     private ClientMediaManager() {}
+
+    public static BlockPos pickCrosshairScreen(Minecraft mc) {
+        if (SCREENS.isEmpty() || mc == null || mc.player == null || mc.level == null) return null;
+        Vec3 eye = mc.player.getEyePosition(1.0f);
+        Vec3 dir = mc.player.getViewVector(1.0f);
+        double reach = Math.max(4.5, mc.player.blockInteractionRange());
+
+        BlockPos mcHitPos = null;
+        double worldSolidDist = Double.POSITIVE_INFINITY;
+        if (mc.hitResult != null && mc.hitResult.getType() == HitResult.Type.BLOCK
+                && mc.hitResult instanceof BlockHitResult bhr) {
+            mcHitPos = bhr.getBlockPos();
+            worldSolidDist = bhr.getLocation().distanceTo(eye);
+        }
+
+        BlockPos bestPos = null;
+        double bestDist = reach + 0.01;
+        for (ManagedScreen ms : SCREENS.values()) {
+            ScreenStateData d = ms.data;
+            if (d == null) continue;
+            if (!(mc.level.getBlockEntity(ms.pos) instanceof ScreenBlockEntity be) || be.isRemoved()) continue;
+            double t = ScreenGeometry.raycastPanel(ms.pos, ms.facing, ms.projector, d, eye, dir, reach);
+            if (t >= 0.0 && t < bestDist) {
+                boolean sameBlock = ms.pos.equals(mcHitPos);
+                if (sameBlock || t <= worldSolidDist + 0.08) {
+                    bestDist = t;
+                    bestPos = ms.pos;
+                }
+            }
+        }
+        return bestPos;
+    }
+
+    public static void updateHoveredScreen() {
+        Minecraft mc = Minecraft.getInstance();
+        hoveredScreenPos = (mc.gui == null || mc.gui.screen() == null) ? pickCrosshairScreen(mc) : null;
+    }
+
+    public static boolean isHovered(BlockPos pos) {
+        BlockPos hp = hoveredScreenPos;
+        return hp != null && hp.equals(pos);
+    }
 
     public static ManagedScreen getOrCreate(BlockPos pos, ScreenBlockEntity be) {
         ManagedScreen ms = SCREENS.computeIfAbsent(pos.immutable(), ManagedScreen::new);
@@ -1975,6 +2288,7 @@ public final class MediaScreenRenderer implements BlockEntityRenderer<ScreenBloc
         public int mediaWidth = 16;
         public int mediaHeight = 9;
         public boolean hasFrame = false;
+        public boolean hovered = false;
     }
 
     public MediaScreenRenderer(BlockEntityRendererProvider.Context ctx) {}
@@ -2000,6 +2314,7 @@ public final class MediaScreenRenderer implements BlockEntityRenderer<ScreenBloc
         state.hasFrame = false;
         state.mediaWidth = 16;
         state.mediaHeight = 9;
+        state.hovered = ClientMediaManager.isHovered(be.getBlockPos());
 
         if (state.data.playing()) {
             long wmTex = ms.session.textureId();
@@ -2103,6 +2418,20 @@ public final class MediaScreenRenderer implements BlockEntityRenderer<ScreenBloc
                 NestRender.vertex(pose, vc, qx0, qy1, backZ, drawColor, rect.u1(), rect.v0(), packedLight, 0f, 0f, -1f);
             }
         });
+
+        if (state.hovered) {
+            float t = 0.025f;
+            float hz = frontZ + 0.004f;
+            int hCol = 0xD8FFAA33;
+            float bx0 = -halfW - 0.02f, bx1 = halfW + 0.02f;
+            float by0 = -halfH - 0.02f, by1 = halfH + 0.02f;
+            collector.submitCustomGeometry(poseStack, RenderTypes.entityTranslucentEmissive(BLANK_TEX), (pose, vc) -> {
+                NestRender.emitQuadXY(pose, vc, bx0, by1 - t, bx1, by1, hz, 0f, 0f, 1f, 1f, hCol, LightCoordsUtil.FULL_BRIGHT, 1f);
+                NestRender.emitQuadXY(pose, vc, bx0, by0, bx1, by0 + t, hz, 0f, 0f, 1f, 1f, hCol, LightCoordsUtil.FULL_BRIGHT, 1f);
+                NestRender.emitQuadXY(pose, vc, bx0, by0 + t, bx0 + t, by1 - t, hz, 0f, 0f, 1f, 1f, hCol, LightCoordsUtil.FULL_BRIGHT, 1f);
+                NestRender.emitQuadXY(pose, vc, bx1 - t, by0 + t, bx1, by1 - t, hz, 0f, 0f, 1f, 1f, hCol, LightCoordsUtil.FULL_BRIGHT, 1f);
+            });
+        }
 
         poseStack.popPose();
     }
