@@ -213,6 +213,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
@@ -903,8 +904,9 @@ public final class ReviveServerManager {
 
         sp.level().playSound(null, sp.getX(), sp.getY(), sp.getZ(), SoundEvents.TOTEM_USE, SoundSource.PLAYERS, 0.85F, 1.15F);
         if (sp.level() instanceof ServerLevel sl) {
-            sl.sendParticles(ParticleTypes.HEART, sp.getX(), sp.getY() + 1.0, sp.getZ(), 14, 0.45, 0.45, 0.45, 0.05);
-            sl.sendParticles(ParticleTypes.TOTEM_OF_UNDYING, sp.getX(), sp.getY() + 0.9, sp.getZ(), 18, 0.4, 0.5, 0.4, 0.12);
+            sl.sendParticles(new DustParticleOptions(0xFFE09F3E, 1.15F), sp.getX(), sp.getY() + 0.9, sp.getZ(), 14, 0.42, 0.45, 0.42, 0.04);
+            sl.sendParticles(new DustParticleOptions(0xFF6BC482, 1.0F), sp.getX(), sp.getY() + 0.9, sp.getZ(), 12, 0.38, 0.40, 0.38, 0.04);
+            sl.sendParticles(ParticleTypes.END_ROD, sp.getX(), sp.getY() + 0.95, sp.getZ(), 6, 0.3, 0.35, 0.3, 0.03);
         }
 
         String revName = reviver != null ? reviver.getDisplayName().getString() : "Admin";
@@ -1087,7 +1089,8 @@ public final class ReviveServerManager {
                     victim.level().playSound(null, victim.getX(), victim.getY(), victim.getZ(),
                             SoundEvents.WARDEN_HEARTBEAT, SoundSource.PLAYERS, 0.55F, 1.0F + (entry.reviveTicks / (float) entry.maxReviveTicks) * 0.45F);
                     if (victim.level() instanceof ServerLevel sl) {
-                        sl.sendParticles(ParticleTypes.HEART, victim.getX(), victim.getY() + 0.65, victim.getZ(), 2, 0.25, 0.2, 0.25, 0.01);
+                        sl.sendParticles(new DustParticleOptions(0xFFE09F3E, 0.85F), victim.getX(), victim.getY() + 0.55, victim.getZ(), 3, 0.25, 0.18, 0.25, 0.01);
+                        sl.sendParticles(new DustParticleOptions(0xFF6BC482, 0.75F), victim.getX(), victim.getY() + 0.55, victim.getZ(), 2, 0.22, 0.15, 0.22, 0.01);
                     }
                 }
                 if (entry.reviveTicks >= entry.maxReviveTicks) {
