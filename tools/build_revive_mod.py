@@ -1371,6 +1371,11 @@ public final class ReviveClient {
         return p.walkAnimation.speed() > 0.04F || Math.hypot(dx, dz) > 0.015 || dm > 0.015;
     }
 
+    public static boolean isPlayerCarried(Player player) {
+        CarryAnimState st = getCarryAnimState(player);
+        return st == CarryAnimState.CARRIED_IDLE || st == CarryAnimState.CARRIED_WALK;
+    }
+
     public static CarryAnimState getCarryAnimState(Player player) {
         if (player == null || DOWNED_LIST.isEmpty()) return CarryAnimState.NONE;
         String uid = player.getUUID().toString();
@@ -1521,10 +1526,11 @@ public final class ReviveClient {
         float backYaw = Mth.wrapDegrees(carrier.yBodyRot + 180.0F);
         if (!carryCamInit) {
             carryCamInit = true;
-            me.setYRot(backYaw);
-            me.yRotO = backYaw;
-            me.yHeadRot = backYaw;
-            me.yHeadRotO = backYaw;
+            float startYaw = Mth.wrapDegrees(backYaw - 22.0F);
+            me.setYRot(startYaw);
+            me.yRotO = startYaw;
+            me.yHeadRot = startYaw;
+            me.yHeadRotO = startYaw;
             me.setXRot(52.0F);
             me.xRotO = 52.0F;
             return;
@@ -1534,8 +1540,9 @@ public final class ReviveClient {
             return;
         }
         float yawDiff = Mth.wrapDegrees(me.getYRot() - backYaw);
-        if (yawDiff > 68.0F || yawDiff < -68.0F) {
-            float clampedYaw = backYaw + Mth.clamp(yawDiff, -68.0F, 68.0F);
+        // Asymmetric cone: wide left look (-105 deg) away from carrier torso, tighter right look (+35 deg)
+        if (yawDiff > 35.0F || yawDiff < -105.0F) {
+            float clampedYaw = backYaw + Mth.clamp(yawDiff, -105.0F, 35.0F);
             me.setYRot(clampedYaw);
             me.yRotO = clampedYaw;
             me.yHeadRot = clampedYaw;
@@ -1918,6 +1925,7 @@ public final class ReviveClient {
                 ReviveAnimBridge.syncTick();
             } catch (Throwable ignored) {}
         }
+        ReviveExpressionsBridge.ensureHooked();
 
         boolean giveUpDown = (self != null && mc.isWindowActive() && mc.gui.screen() == null && mc.options.keyJump.isDown());
 
@@ -2497,6 +2505,96 @@ public final class ReviveAnimBridge {
 }
 """
 
+FILES["com/thenest/revive/client/ReviveExpressionsBridge.java"] = r"""package com.thenest.revive.client;
+
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.util.HashMap;
+import java.util.Map;
+import net.minecraft.world.entity.player.Player;
+
+public final class ReviveExpressionsBridge {
+    private static volatile boolean hooked = false;
+    private static volatile boolean unavailable = false;
+
+    private ReviveExpressionsBridge() {}
+
+    public static void ensureHooked() {
+        if (hooked || unavailable) return;
+        try {
+            Class<?> facesCls = Class.forName("punchymoves.client.face.api.Faces");
+            Class<?> hostCls = Class.forName("punchymoves.client.face.api.FaceHost");
+            Method getHost = facesCls.getMethod("host");
+            Method setHost = facesCls.getMethod("host", hostCls);
+            Object current = getHost.invoke(null);
+            if (current == null) {
+                return;
+            }
+            if (Proxy.isProxyClass(current.getClass())) {
+                InvocationHandler existing = Proxy.getInvocationHandler(current);
+                if (existing instanceof NestFaceHandler) {
+                    hooked = true;
+                    return;
+                }
+            }
+            Object wrapped = Proxy.newProxyInstance(
+                    hostCls.getClassLoader(),
+                    new Class<?>[]{hostCls},
+                    new NestFaceHandler(current)
+            );
+            setHost.invoke(null, wrapped);
+            hooked = true;
+        } catch (ClassNotFoundException e) {
+            unavailable = true;
+        } catch (Throwable t) {
+            unavailable = true;
+        }
+    }
+
+    private static final class NestFaceHandler implements InvocationHandler {
+        private final Object delegate;
+
+        private NestFaceHandler(Object delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        @SuppressWarnings("unchecked")
+        public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+            String name = method.getName();
+            if (method.getDeclaringClass() == Object.class) {
+                return switch (name) {
+                    case "toString" -> "NestReviveFaceHost[" + delegate + "]";
+                    case "hashCode" -> System.identityHashCode(proxy);
+                    case "equals" -> args != null && args.length == 1 && args[0] == proxy;
+                    default -> method.invoke(delegate, args);
+                };
+            }
+            Object result = method.invoke(delegate, args);
+            if ("faceBones".equals(name) && args != null && args.length > 0 && args[0] instanceof Player p) {
+                if (ReviveClient.isPlayerCarried(p)) {
+                    Map<String, float[]> out = new HashMap<>();
+                    if (result instanceof Map<?, ?> m) {
+                        for (Map.Entry<?, ?> e : m.entrySet()) {
+                            if (e.getKey() instanceof String k && e.getValue() instanceof float[] v) {
+                                out.put(k, v);
+                            }
+                        }
+                    }
+                    // FaceChannels.read reads index [1] (Y channel) on every float[]
+                    out.put("face_mix", new float[]{0.0F, 1.0F, 0.0F});
+                    out.put("face_look_shut", new float[]{0.0F, 1.0F, 0.0F});
+                    out.put("face_blink_off", new float[]{0.0F, 1.0F, 0.0F});
+                    return out;
+                }
+            }
+            return result;
+        }
+    }
+}
+"""
+
 def _rot_zyx_y12(rx_deg, ry_deg, rz_deg):
     rx = math.radians(-rx_deg)
     ry = math.radians(-ry_deg)
@@ -2552,14 +2650,18 @@ def build_pal_animations():
                 rx_pos, ry_pos, rz_pos = _sample_vec3_map(pos_map, t)
                 rx, ry, rz = _sample_vec3_map(rot_map, t)
                 dx, dy, dz = _rot_zyx_y12(rx, ry, rz)
-                # Shift +3.5 X (center across shoulders), +1.5 Y (sit cleanly atop shoulders), +4.5 Z (behind carrier head/chin)
+                # Subtle alignment across carrier shoulders (+1.5 X right, +0.4 Y up, +0.4 Z back)
                 new_pos[ts] = [
-                    round(rx_pos - dx + 3.5, 4),
-                    round(ry_pos - 12.0 + dy + 1.5, 4),
-                    round(rz_pos + dz + 4.5, 4),
+                    round(rx_pos - dx + 1.5, 4),
+                    round(ry_pos - 12.0 + dy + 0.4, 4),
+                    round(rz_pos + dz + 0.4, 4),
                 ]
                 new_rot[ts] = [round(rx, 4), round(ry, 4), round(rz, 4)]
             bones["body"] = {"rotation": new_rot, "position": new_pos}
+        if "right_arm" in bones and "rotation" in bones["right_arm"]:
+            ra_rot = bones["right_arm"]["rotation"]
+            for ts, rv in list(ra_rot.items()):
+                ra_rot[ts] = [round(rv[0] - 10.0, 4), round(rv[1] - 24.0, 4), round(rv[2] + 20.0, 4)]
     out["assets/nest_revive/player_animations/being_carried.animation.json"] = json.dumps(bc, indent=2)
 
     cr = json.load(open(os.path.join(anim_src, "carrying.animation.json"), "r", encoding="utf-8"))
