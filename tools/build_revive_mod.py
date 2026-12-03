@@ -1307,6 +1307,21 @@ public final class ReviveClient {
     private static final Set<Integer> FLIPPED_RENDER_IDS = ConcurrentHashMap.newKeySet();
     private static volatile Method cameraSetPosMethod;
     private static volatile boolean palBridgeLoaded = false;
+    private static volatile double hudSmoothRatio = 1.0;
+    private static volatile double hudSmoothGiveUp = 0.0;
+    private static volatile long hudLastFrameNs = 0L;
+
+    // The Nest Signature Palette (matching Nest Launcher & FancyMenu UI)
+    private static final int NEST_BG = 0xE816110D;
+    private static final int NEST_SURFACE = 0xF0211913;
+    private static final int NEST_TRACK = 0xFF100C09;
+    private static final int NEST_BORDER = 0xFF3B2D21;
+    private static final int NEST_TEXT = 0xFFF5ECE0;
+    private static final int NEST_MUTED = 0xFFA89682;
+    private static final int NEST_GOLD = 0xFFE09F3E;
+    private static final int NEST_GOLD_BRIGHT = 0xFFF6C667;
+    private static final int NEST_SAGE = 0xFF6BC482;
+    private static final int NEST_EMBER = 0xFFE06C60;
 
     private ReviveClient() {}
 
@@ -1944,9 +1959,94 @@ public final class ReviveClient {
         }
     }
 
+    private static int withAlpha(int argb, double alphaMul) {
+        int baseA = (argb >>> 24) & 0xFF;
+        int a = Math.max(0, Math.min(255, (int) Math.round(baseA * alphaMul)));
+        return (a << 24) | (argb & 0x00FFFFFF);
+    }
+
+    private static void fillSmoothRoundedRect(GuiGraphicsExtractor g, float x, float y, float w, float h, float radius, int color) {
+        if (w <= 0.0F || h <= 0.0F) return;
+        float r = Math.min(radius, Math.min(w, h) * 0.5F);
+        int ix = Math.round(x * 2.0F);
+        int iy = Math.round(y * 2.0F);
+        int iw = Math.round(w * 2.0F);
+        int ih = Math.round(h * 2.0F);
+        float sr = r * 2.0F;
+        int cr = (int) Math.ceil(sr);
+
+        g.pose().pushMatrix();
+        g.pose().scale(0.5F, 0.5F);
+
+        if (ih > cr * 2) {
+            g.fill(ix, iy + cr, ix + iw, iy + ih - cr, color);
+        }
+        int capRows = Math.min(cr, (ih + 1) / 2);
+        for (int row = 0; row < capRows; row++) {
+            double dy = sr - (row + 0.5);
+            double dx = Math.sqrt(Math.max(0.0, sr * sr - dy * dy));
+            double inset = Math.max(0.0, sr - dx);
+            int fullInset = (int) Math.floor(inset);
+            double edgeCov = Math.max(0.0, Math.min(1.0, 1.0 - (inset - fullInset)));
+
+            int topY = iy + row;
+            int botY = iy + ih - 1 - row;
+            int leftX = ix + fullInset + 1;
+            int rightX = ix + iw - fullInset - 1;
+            if (rightX > leftX) {
+                g.fill(leftX, topY, rightX, topY + 1, color);
+                if (botY > topY) {
+                    g.fill(leftX, botY, rightX, botY + 1, color);
+                }
+            }
+            if (edgeCov > 0.05) {
+                int edgeCol = withAlpha(color, edgeCov);
+                int lx = ix + fullInset;
+                int rx = ix + iw - 1 - fullInset;
+                g.fill(lx, topY, lx + 1, topY + 1, edgeCol);
+                if (rx > lx) g.fill(rx, topY, rx + 1, topY + 1, edgeCol);
+                if (botY > topY) {
+                    g.fill(lx, botY, lx + 1, botY + 1, edgeCol);
+                    if (rx > lx) g.fill(rx, botY, rx + 1, botY + 1, edgeCol);
+                }
+            }
+        }
+        g.pose().popMatrix();
+    }
+
+    private static void drawSmoothRoundedCard(GuiGraphicsExtractor g, float x, float y, float w, float h, float radius, int accentCol) {
+        // Soft multi-step drop shadow
+        fillSmoothRoundedRect(g, x - 2.0F, y - 1.0F, w + 4.0F, h + 4.5F, radius + 2.0F, 0x26080503);
+        fillSmoothRoundedRect(g, x - 0.5F, y + 0.5F, w + 1.0F, h + 2.0F, radius + 0.8F, 0x48080503);
+        // Main espresso card + warm surface inner tint + bronze frame + subtle accent top shimmer
+        fillSmoothRoundedRect(g, x, y, w, h, radius, NEST_BORDER);
+        fillSmoothRoundedRect(g, x + 0.8F, y + 0.8F, w - 1.6F, h - 1.6F, Math.max(1.5F, radius - 0.8F), NEST_BG);
+        fillSmoothRoundedRect(g, x + 1.2F, y + 1.2F, w - 2.4F, h * 0.48F, Math.max(1.2F, radius - 1.2F), 0x222C2219);
+        // Signature Nest top hairline rim
+        fillSmoothRoundedRect(g, x + radius, y + 0.7F, Math.max(4.0F, w - radius * 2.0F), 1.1F, 0.5F, withAlpha(accentCol, 0.75));
+    }
+
+    private static void drawScaledText(GuiGraphicsExtractor g, Font font, String text, float x, float y, float scale, int color, boolean shadow) {
+        g.pose().pushMatrix();
+        g.pose().translate(x, y);
+        g.pose().scale(scale, scale);
+        g.text(font, text, 0, 0, color, shadow);
+        g.pose().popMatrix();
+    }
+
     private static void onRenderGui(RenderGuiEvent.Post event) {
         List<DownedView> list = DOWNED_LIST;
-        if (list.isEmpty()) return;
+        if (list.isEmpty()) {
+            hudSmoothRatio = 1.0;
+            hudSmoothGiveUp = 0.0;
+            hudLastFrameNs = 0L;
+            return;
+        }
+
+        long nowNs = System.nanoTime();
+        double dt = (hudLastFrameNs == 0L) ? 0.016 : Math.min(0.1, (nowNs - hudLastFrameNs) / 1.0e9);
+        hudLastFrameNs = nowNs;
+        double smoothAlpha = 1.0 - Math.exp(-14.0 * dt);
 
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer me = mc.player;
@@ -1956,80 +2056,96 @@ public final class ReviveClient {
         int sw = mc.getWindow().getGuiScaledWidth();
         int sh = mc.getWindow().getGuiScaledHeight();
         DownedView self = findSelf(me);
+        float pulse = 0.5F + 0.5F * (float) Math.sin(nowNs / 1.8e8);
 
         if (self != null) {
-            int bw = 216;
-            int bh = 44;
+            int bw = 228;
+            int bh = 48;
             int bx = (sw - bw) / 2;
-            int by = sh - 98;
+            int by = sh - 102;
             boolean reviving = self.reviveTicks() > 0 && !self.reviverName().isEmpty();
             boolean carried = !reviving && self.holdMode() == MODE_CARRY && !self.draggerUuid().isEmpty();
             boolean dragged = !reviving && !carried && self.holdMode() == MODE_DRAG && !self.draggerUuid().isEmpty();
-            boolean urgent = !reviving && self.bleedTicks() <= 200; // < 10s
+            boolean urgent = !reviving && self.bleedTicks() <= 200;
 
-            int accent = reviving ? 0xFF4ADE80 : ((carried || dragged) ? 0xFF38BDF8 : (localGiveUpTicks > 0 ? 0xFFE09F3E : 0xFFE84848));
-            int border = 0xFF3B2D21;
+            int accent = reviving ? NEST_SAGE : ((carried || dragged) ? NEST_GOLD : (urgent ? NEST_EMBER : NEST_GOLD));
+            int barColor = reviving ? NEST_SAGE : (urgent ? NEST_EMBER : NEST_GOLD);
+            if (urgent) {
+                accent = withAlpha(NEST_EMBER, 0.72 + 0.28 * pulse);
+            }
 
-            // Sleek warm espresso card + 1px hairline border + 3px left status bar
-            g.fill(bx, by, bx + bw, by + bh, 0xE8130E0B);
-            g.fill(bx, by, bx + bw, by + 1, border);
-            g.fill(bx, by + bh - 1, bx + bw, by + bh, border);
-            g.fill(bx, by, bx + 1, by + bh, border);
-            g.fill(bx + bw - 1, by, bx + bw, by + bh, border);
-            g.fill(bx, by, bx + 3, by + bh, accent);
+            drawSmoothRoundedCard(g, bx, by, bw, bh, 6.0F, accent);
 
-            String leftTitle;
+            String tagLabel;
+            String partnerName;
             String rightStat;
-            double ratio;
+            double targetRatio;
             if (reviving) {
                 int pct = Math.min(100, (self.reviveTicks() * 100) / self.maxReviveTicks());
-                leftTitle = "REVIVING · " + self.reviverName();
+                tagLabel = "REVIVING";
+                partnerName = self.reviverName();
                 rightStat = pct + "%";
-                ratio = Math.min(1.0, self.reviveTicks() / (double) self.maxReviveTicks());
+                targetRatio = Math.min(1.0, self.reviveTicks() / (double) self.maxReviveTicks());
             } else if (carried) {
-                leftTitle = "CARRIED · " + self.draggerName();
-                rightStat = String.format(Locale.ROOT, "%.1fs", Math.max(0, self.bleedTicks()) / 20.0);
-                ratio = Math.max(0.0, Math.min(1.0, self.bleedTicks() / (double) self.maxBleedTicks()));
+                tagLabel = "CARRIED";
+                partnerName = self.draggerName();
+                rightStat = formatCountdown(self.bleedTicks());
+                targetRatio = Math.max(0.0, Math.min(1.0, self.bleedTicks() / (double) self.maxBleedTicks()));
             } else if (dragged) {
-                leftTitle = "DRAGGED · " + self.draggerName();
-                rightStat = String.format(Locale.ROOT, "%.1fs", Math.max(0, self.bleedTicks()) / 20.0);
-                ratio = Math.max(0.0, Math.min(1.0, self.bleedTicks() / (double) self.maxBleedTicks()));
+                tagLabel = "DRAGGED";
+                partnerName = self.draggerName();
+                rightStat = formatCountdown(self.bleedTicks());
+                targetRatio = Math.max(0.0, Math.min(1.0, self.bleedTicks() / (double) self.maxBleedTicks()));
             } else {
-                leftTitle = "WOUNDED";
-                rightStat = String.format(Locale.ROOT, "%.1fs", Math.max(0, self.bleedTicks()) / 20.0);
-                ratio = Math.max(0.0, Math.min(1.0, self.bleedTicks() / (double) self.maxBleedTicks()));
+                tagLabel = "WOUNDED";
+                partnerName = "";
+                rightStat = formatCountdown(self.bleedTicks());
+                targetRatio = Math.max(0.0, Math.min(1.0, self.bleedTicks() / (double) self.maxBleedTicks()));
             }
+            hudSmoothRatio += (targetRatio - hudSmoothRatio) * smoothAlpha;
+            double targetGiveUp = Math.max(0.0, Math.min(1.0, localGiveUpTicks / 30.0));
+            hudSmoothGiveUp += (targetGiveUp - hudSmoothGiveUp) * smoothAlpha;
+
+            // Status pill badge
+            float tagW = mc.font.width(tagLabel) * 0.78F + 10.0F;
+            fillSmoothRoundedRect(g, bx + 9.0F, by + 6.5F, tagW, 11.5F, 3.5F, withAlpha(accent, 0.22));
+            fillSmoothRoundedRect(g, bx + 9.0F, by + 6.5F, 2.2F, 11.5F, 1.0F, accent);
+            drawScaledText(g, mc.font, tagLabel, bx + 14.5F, by + 9.0F, 0.78F, accent, true);
+
             int statW = mc.font.width(rightStat);
-            String clippedLeft = mc.font.plainSubstrByWidth(leftTitle, bw - statW - 26);
-            int leftCol = reviving ? 0xFF4ADE80 : ((carried || dragged) ? 0xFF7DD3FC : (urgent ? 0xFFFF7A7A : 0xFFF5ECE0));
-            int statCol = reviving ? 0xFF6BC482 : (urgent ? 0xFFFF6464 : 0xFFE09F3E);
-            g.text(mc.font, clippedLeft, bx + 10, by + 6, leftCol, false);
-            g.text(mc.font, rightStat, bx + bw - 10 - statW, by + 6, statCol, false);
+            if (!partnerName.isEmpty()) {
+                int avail = (int) (bw - tagW - statW - 30);
+                String pClip = mc.font.plainSubstrByWidth(partnerName, Math.max(20, avail));
+                drawScaledText(g, mc.font, pClip, bx + 14.0F + tagW, by + 8.3F, 0.90F, NEST_TEXT, true);
+            }
+            int statCol = reviving ? NEST_SAGE : (urgent ? 0xFFFF7A70 : NEST_GOLD_BRIGHT);
+            drawScaledText(g, mc.font, rightStat, bx + bw - 10.0F - statW * 0.92F, by + 8.3F, 0.92F, statCol, true);
 
-            // Layered bleedout / revive progress bar
-            int barX = bx + 10;
-            int barY = by + 18;
-            int barW = bw - 20;
-            g.fill(barX, barY, barX + barW, barY + 5, 0xFF241B15);
-            int fillW = (int) Math.round(barW * ratio);
-            if (fillW > 0) {
-                int barCol = reviving ? 0xFF4ADE80 : 0xFFE05252;
-                g.fill(barX, barY, barX + fillW, barY + 5, barCol);
-                g.fill(barX + fillW - 1, barY, barX + fillW, barY + 5, 0x99FFFFFF);
+            // Smooth rounded progress track + fill
+            float barX = bx + 10.0F;
+            float barY = by + 22.0F;
+            float barW = bw - 20.0F;
+            fillSmoothRoundedRect(g, barX, barY, barW, 5.5F, 2.75F, NEST_TRACK);
+            float fillW = (float) (barW * Math.max(0.0, Math.min(1.0, hudSmoothRatio)));
+            if (fillW > 2.5F) {
+                fillSmoothRoundedRect(g, barX, barY, fillW, 5.5F, 2.75F, barColor);
+                fillSmoothRoundedRect(g, barX + 1.0F, barY + 0.7F, Math.max(1.0F, fillW - 2.0F), 1.4F, 0.7F, 0x45FFF6E6);
             }
 
-            // Clean Give Up row only
-            if (localGiveUpTicks > 0) {
+            // Bottom subtle Give-Up bar & prompt
+            if (localGiveUpTicks > 0 || hudSmoothGiveUp > 0.02) {
                 int gp = Math.min(100, (localGiveUpTicks * 100) / 30);
-                String gTxt = "Giving Up... " + gp + "%";
-                g.text(mc.font, gTxt, bx + (bw - mc.font.width(gTxt)) / 2, by + 29, 0xFFE09F3E, false);
-                int gFill = (int) Math.round((bw - 3) * (localGiveUpTicks / 30.0));
-                if (gFill > 0) {
-                    g.fill(bx + 3, by + bh - 3, bx + 3 + gFill, by + bh, 0xFFE09F3E);
+                String gTxt = "GIVING UP... " + gp + "%";
+                float gw = mc.font.width(gTxt) * 0.80F;
+                drawScaledText(g, mc.font, gTxt, bx + (bw - gw) * 0.5F, by + 33.0F, 0.80F, NEST_GOLD_BRIGHT, true);
+                float gFill = (float) ((bw - 16.0) * Math.max(0.0, Math.min(1.0, hudSmoothGiveUp)));
+                if (gFill > 2.0F) {
+                    fillSmoothRoundedRect(g, bx + 8.0F, by + bh - 3.2F, gFill, 2.2F, 1.1F, NEST_GOLD);
                 }
             } else {
                 String gTxt = "Hold [SPACE] to Give Up";
-                g.text(mc.font, gTxt, bx + (bw - mc.font.width(gTxt)) / 2, by + 29, 0xFFA89682, false);
+                float gw = mc.font.width(gTxt) * 0.80F;
+                drawScaledText(g, mc.font, gTxt, bx + (bw - gw) * 0.5F, by + 33.5F, 0.80F, NEST_MUTED, false);
             }
             return;
         }
@@ -2045,52 +2161,74 @@ public final class ReviveClient {
             }
         }
         if (activeTarget != null) {
-            int bw = 196;
-            int bh = 32;
-            int bx = (sw - bw) / 2;
-            int by = sh - 90;
-            int pct = Math.min(100, (activeTarget.reviveTicks() * 100) / activeTarget.maxReviveTicks());
-            g.fill(bx, by, bx + bw, by + bh, 0xE8130E0B);
-            g.fill(bx, by, bx + bw, by + 1, 0xFF3B2D21);
-            g.fill(bx, by + bh - 1, bx + bw, by + bh, 0xFF3B2D21);
-            g.fill(bx, by, bx + 3, by + bh, 0xFF4ADE80);
-            String title = "REVIVING " + activeTarget.name();
-            String pTxt = pct + "%";
-            g.text(mc.font, mc.font.plainSubstrByWidth(title, bw - 44), bx + 10, by + 6, 0xFFF5ECE0, false);
-            g.text(mc.font, pTxt, bx + bw - 10 - mc.font.width(pTxt), by + 6, 0xFF4ADE80, false);
-            int barW = bw - 20;
-            int fillW = (int) Math.round(barW * Math.min(1.0, activeTarget.reviveTicks() / (double) activeTarget.maxReviveTicks()));
-            g.fill(bx + 10, by + 19, bx + 10 + barW, by + 24, 0xFF241B15);
-            if (fillW > 0) g.fill(bx + 10, by + 19, bx + 10 + fillW, by + 24, 0xFF4ADE80);
-        } else if (heldTarget != null) {
-            boolean isCarry = heldTarget.holdMode() == MODE_CARRY;
-            int bw = 236;
-            int bh = 34;
+            int bw = 208;
+            int bh = 36;
             int bx = (sw - bw) / 2;
             int by = sh - 92;
-            int stripe = isCarry ? 0xFFE09F3E : 0xFF38BDF8;
-            int titleCol = isCarry ? 0xFFF6D37A : 0xFF7DD3FC;
-            g.fill(bx, by, bx + bw, by + bh, 0xE8130E0B);
-            g.fill(bx, by, bx + bw, by + 1, 0xFF3B2D21);
-            g.fill(bx, by + bh - 1, bx + bw, by + bh, 0xFF3B2D21);
-            g.fill(bx, by, bx + 3, by + bh, stripe);
-            String title = (isCarry ? "CARRYING " : "DRAGGING ") + heldTarget.name();
-            String sTxt = String.format(Locale.ROOT, "%.0fs", Math.max(0, heldTarget.bleedTicks()) / 20.0);
-            g.text(mc.font, mc.font.plainSubstrByWidth(title, bw - 44), bx + 10, by + 6, titleCol, false);
-            g.text(mc.font, sTxt, bx + bw - 10 - mc.font.width(sTxt), by + 6, 0xFFE09F3E, false);
-            String hint = isCarry ? "[Space] Throw · [Shift+F] Put Down" : "[F] Release · [Shift+F] Carry on Back";
-            g.text(mc.font, hint, bx + (bw - mc.font.width(hint)) / 2, by + 20, 0xFFA89682, false);
+            int pct = Math.min(100, (activeTarget.reviveTicks() * 100) / activeTarget.maxReviveTicks());
+            double targetRatio = Math.min(1.0, activeTarget.reviveTicks() / (double) activeTarget.maxReviveTicks());
+            hudSmoothRatio += (targetRatio - hudSmoothRatio) * smoothAlpha;
+
+            drawSmoothRoundedCard(g, bx, by, bw, bh, 5.5F, NEST_SAGE);
+            float tagW = mc.font.width("REVIVING") * 0.76F + 9.0F;
+            fillSmoothRoundedRect(g, bx + 9.0F, by + 6.5F, tagW, 11.0F, 3.2F, withAlpha(NEST_SAGE, 0.22));
+            drawScaledText(g, mc.font, "REVIVING", bx + 13.5F, by + 8.8F, 0.76F, NEST_SAGE, true);
+            String pTxt = pct + "%";
+            int statW = mc.font.width(pTxt);
+            String nClip = mc.font.plainSubstrByWidth(activeTarget.name(), (int) (bw - tagW - statW - 28));
+            drawScaledText(g, mc.font, nClip, bx + 13.0F + tagW, by + 8.2F, 0.88F, NEST_TEXT, true);
+            drawScaledText(g, mc.font, pTxt, bx + bw - 10.0F - statW * 0.90F, by + 8.2F, 0.90F, NEST_SAGE, true);
+
+            float barW = bw - 20.0F;
+            fillSmoothRoundedRect(g, bx + 10.0F, by + 23.0F, barW, 5.0F, 2.5F, NEST_TRACK);
+            float fillW = (float) (barW * Math.max(0.0, Math.min(1.0, hudSmoothRatio)));
+            if (fillW > 2.5F) {
+                fillSmoothRoundedRect(g, bx + 10.0F, by + 23.0F, fillW, 5.0F, 2.5F, NEST_SAGE);
+                fillSmoothRoundedRect(g, bx + 11.0F, by + 23.6F, Math.max(1.0F, fillW - 2.0F), 1.3F, 0.65F, 0x45FFF6E6);
+            }
+        } else if (heldTarget != null) {
+            boolean isCarry = heldTarget.holdMode() == MODE_CARRY;
+            int bw = 244;
+            int bh = 40;
+            int bx = (sw - bw) / 2;
+            int by = sh - 96;
+            int badgeCol = isCarry ? NEST_GOLD : NEST_MUTED;
+            String tag = isCarry ? "CARRYING" : "DRAGGING";
+
+            drawSmoothRoundedCard(g, bx, by, bw, bh, 6.0F, NEST_GOLD);
+            float tagW = mc.font.width(tag) * 0.76F + 9.0F;
+            fillSmoothRoundedRect(g, bx + 9.0F, by + 6.5F, tagW, 11.0F, 3.2F, withAlpha(badgeCol, 0.22));
+            drawScaledText(g, mc.font, tag, bx + 13.5F, by + 8.8F, 0.76F, NEST_GOLD_BRIGHT, true);
+
+            String sTxt = formatCountdown(heldTarget.bleedTicks());
+            int statW = mc.font.width(sTxt);
+            String nClip = mc.font.plainSubstrByWidth(heldTarget.name(), (int) (bw - tagW - statW - 28));
+            drawScaledText(g, mc.font, nClip, bx + 13.0F + tagW, by + 8.2F, 0.90F, NEST_TEXT, true);
+            int sCol = heldTarget.bleedTicks() <= 200 ? NEST_EMBER : NEST_GOLD;
+            drawScaledText(g, mc.font, sTxt, bx + bw - 10.0F - statW * 0.90F, by + 8.2F, 0.90F, sCol, true);
+
+            double bleedRatio = Math.max(0.0, Math.min(1.0, heldTarget.bleedTicks() / (double) heldTarget.maxBleedTicks()));
+            hudSmoothRatio += (bleedRatio - hudSmoothRatio) * smoothAlpha;
+            float barW = bw - 20.0F;
+            fillSmoothRoundedRect(g, bx + 10.0F, by + 20.5F, barW, 3.2F, 1.6F, NEST_TRACK);
+            float fillW = (float) (barW * Math.max(0.0, Math.min(1.0, hudSmoothRatio)));
+            if (fillW > 2.0F) {
+                fillSmoothRoundedRect(g, bx + 10.0F, by + 20.5F, fillW, 3.2F, 1.6F, heldTarget.bleedTicks() <= 200 ? NEST_EMBER : NEST_GOLD);
+            }
+
+            String hint = isCarry ? "[Space] Throw  ·  [Shift+F] Put Down" : "[F] Release  ·  [Shift+F] Carry on Back";
+            float hw = mc.font.width(hint) * 0.78F;
+            drawScaledText(g, mc.font, hint, bx + (bw - hw) * 0.5F, by + 27.5F, 0.78F, NEST_MUTED, false);
         } else {
             DownedView near = findNearestDowned(me, 3.6);
             if (near != null) {
-                String prompt = "[Shift] Revive · [F] Drag · [Shift+F] Carry";
-                int bw = mc.font.width(prompt) + 18;
-                int bh = 18;
-                int bx = (sw - bw) / 2;
-                int by = sh - 82;
-                g.fill(bx, by, bx + bw, by + bh, 0xDD130E0B);
-                g.fill(bx, by, bx + 2, by + bh, 0xFFE09F3E);
-                g.text(mc.font, prompt, bx + 9, by + 5, 0xFFF5ECE0, false);
+                String prompt = "[Shift] Revive  ·  [F] Drag  ·  [Shift+F] Carry";
+                float pw = mc.font.width(prompt) * 0.85F + 22.0F;
+                float bh = 19.0F;
+                float bx = (sw - pw) * 0.5F;
+                float by = sh - 84.0F;
+                drawSmoothRoundedCard(g, bx, by, pw, bh, 8.5F, NEST_GOLD);
+                drawScaledText(g, mc.font, prompt, bx + 11.0F, by + 6.0F, 0.85F, NEST_TEXT, true);
             }
         }
 
@@ -2100,7 +2238,7 @@ public final class ReviveClient {
         }
 
         String myDim = me.level().dimension().identifier().toString();
-        int ay = 10;
+        float ay = 10.0F;
         for (DownedView v : list) {
             if (!myDim.equals(v.dimension())) continue;
             double dx = v.x() - me.getX();
@@ -2108,13 +2246,15 @@ public final class ReviveClient {
             double dz = v.z() - me.getZ();
             int dist = (int) Math.round(Math.sqrt(dx * dx + dy * dy + dz * dz));
             String secs = formatCountdown(v.bleedTicks());
-            String alert = "! " + v.name() + " DOWN · " + dist + "m · " + secs;
-            int aw = mc.font.width(alert) + 14;
-            int ax = sw - aw - 8;
-            g.fill(ax, ay, ax + aw, ay + 16, 0xDD130E0B);
-            g.fill(ax, ay, ax + 2, ay + 16, 0xFFE84848);
-            g.text(mc.font, alert, ax + 7, ay + 4, 0xFFF5ECE0, false);
-            ay += 19;
+            boolean isHeld = v.holdMode() != MODE_NONE;
+            int dotCol = (v.reviveTicks() > 0 && !v.reviverName().isEmpty()) ? NEST_SAGE : (isHeld ? NEST_GOLD : NEST_EMBER);
+            String alert = v.name() + " DOWN · " + dist + "m · " + secs;
+            float aw = mc.font.width(alert) * 0.84F + 22.0F;
+            float ax = sw - aw - 8.0F;
+            drawSmoothRoundedCard(g, ax, ay, aw, 17.5F, 5.5F, dotCol);
+            fillSmoothRoundedRect(g, ax + 6.5F, ay + 6.2F, 5.0F, 5.0F, 2.5F, withAlpha(dotCol, 0.72 + 0.28 * pulse));
+            drawScaledText(g, mc.font, alert, ax + 15.0F, ay + 5.2F, 0.84F, NEST_TEXT, true);
+            ay += 20.5F;
         }
     }
 
@@ -2169,8 +2309,8 @@ public final class ReviveClient {
                     : (v.bleedTicks() / (double) v.maxBleedTicks());
             ratio = Math.max(0.0, Math.min(1.0, ratio));
 
-            float distScale = (float) Math.max(0.40, Math.min(1.0, 8.5 / Math.max(5.0, dist)));
-            int accentCol = reviving ? 0xFF4ADE80 : (held ? 0xFF38BDF8 : (v.bleedTicks() <= 400 ? 0xFFFF5A5A : 0xFFE86A58));
+            float distScale = (float) Math.max(0.45, Math.min(1.0, 8.5 / Math.max(5.0, dist)));
+            int accentCol = reviving ? NEST_SAGE : (held ? NEST_GOLD : (v.bleedTicks() <= 400 ? NEST_EMBER : NEST_GOLD));
             int pct = (int) Math.round(ratio * 100.0);
             String pctTxt = pct + "%";
             String timeTxt = formatCountdown(v.bleedTicks());
@@ -2179,38 +2319,48 @@ public final class ReviveClient {
             g.pose().translate((float) cx, (float) cy);
             g.pose().scale(distScale, distScale);
 
-            // Pixel-rasterized zero-gap frosted disc + smooth 2.4px percentage ring
-            double innerR = 9.0;
-            double outerR = 11.4;
-            int rLim = 12;
+            // 2x oversampled smooth anti-aliased frosted Nest medallion + progress ring
+            g.pose().pushMatrix();
+            g.pose().scale(0.5F, 0.5F);
+            double innerR = 19.0;
+            double outerR = 24.5;
+            double haloR = 27.0;
+            int rLim = 27;
             for (int dy = -rLim; dy <= rLim; dy++) {
                 for (int dx = -rLim; dx <= rLim; dx++) {
                     double d = Math.sqrt(dx * dx + dy * dy);
+                    if (d > haloR) continue;
                     if (d <= innerR) {
-                        g.fill(dx, dy, dx + 1, dy + 1, 0x9E110D0A);
+                        g.fill(dx, dy, dx + 1, dy + 1, 0xD816110D);
                     } else if (d <= outerR) {
                         double ang = Math.atan2(dy, dx) + Math.PI / 2.0;
                         if (ang < 0.0) ang += Math.PI * 2.0;
                         double frac = ang / (Math.PI * 2.0);
-                        int col = (frac <= ratio) ? accentCol : 0x553B2D21;
-                        g.fill(dx, dy, dx + 1, dy + 1, col);
+                        int base = (frac <= ratio) ? accentCol : 0x773B2D21;
+                        double edge = Math.min(1.0, Math.min(outerR + 0.6 - d, d - innerR + 0.6));
+                        g.fill(dx, dy, dx + 1, dy + 1, withAlpha(base, Math.max(0.0, edge)));
+                    } else {
+                        double shadowCov = Math.max(0.0, (haloR - d) / (haloR - outerR));
+                        g.fill(dx, dy, dx + 1, dy + 1, withAlpha(0x40080503, shadowCov));
                     }
                 }
             }
-
-            // Crisp % centered inside circle
-            g.pose().pushMatrix();
-            g.pose().translate(0.0F, -2.3F);
-            g.pose().scale(0.58F, 0.58F);
-            int pw = font.width(pctTxt);
-            g.text(font, pctTxt, -pw / 2, 0, 0xFFF5ECE0, true);
             g.pose().popMatrix();
 
-            // Clean shadowed countdown time directly below circle
+            // Crisp % centered inside medallion
             g.pose().pushMatrix();
-            g.pose().translate(0.0F, 14.0F);
+            g.pose().translate(0.0F, -2.5F);
+            g.pose().scale(0.60F, 0.60F);
+            int pw = font.width(pctTxt);
+            g.text(font, pctTxt, -pw / 2, 0, NEST_TEXT, true);
+            g.pose().popMatrix();
+
+            // Clean pill badge for countdown directly below medallion
+            g.pose().pushMatrix();
+            g.pose().translate(0.0F, 14.5F);
             g.pose().scale(0.68F, 0.68F);
             int tw = font.width(timeTxt);
+            fillSmoothRoundedRect(g, -tw * 0.5F - 4.0F, -2.0F, tw + 8.0F, 11.5F, 3.5F, 0xCC16110D);
             g.text(font, timeTxt, -tw / 2, 0, accentCol, true);
             g.pose().popMatrix();
 
