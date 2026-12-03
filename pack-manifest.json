@@ -8,7 +8,7 @@
   "alt_launcher_sha256": "76aca656110a63908f30a07c66c07b25a800b8acb68e2521e028d88b8592cd4c",
   "alt_launcher_url": "https://raw.githubusercontent.com/onlyDNA/the-nest-vanilla-edition/main/release/The%20Nest%20Alt%20Launcher.exe",
   "server_address": "thenestmc.duckdns.org:25565",
-  "generated_at": "2026-12-03T12:59:42Z",
+  "generated_at": "2026-12-03T13:13:19Z",
   "mc_version": "26.3",
   "neoforge_version": "26.3.0.103",
   "asset_index": "34",
@@ -19,7 +19,7 @@
     "defaultconfigs"
   ],
   "total_files": 503,
-  "total_bytes": 642130688,
+  "total_bytes": 642133158,
   "files": {
     "config/MouseTweaks.cfg": {
       "sha256": "4069ce1a439d8c37453c1b1e9f2037e0942674c7e48723a39b37eab245792ad4",
@@ -1558,8 +1558,8 @@
       "size": 50150
     },
     "mods/nest_revive-1.0.0-neoforge-26.3.jar": {
-      "sha256": "5da15461f58ea713f15f875758a0051f4f91c9e2f11e07f8814e021c9f5eab82",
-      "size": 62943
+      "sha256": "daa7bbd77d27bd38c3b1ef2737c05beb27c8e656ab95ad9e50b15841460506ac",
+      "size": 65413
     },
     "mods/nest_screens-1.0.0-neoforge-26.3.jar": {
       "sha256": "319fc4631ba2e6d9ecaf3e7d060b34b44541f0d8a42da855ee468462efacceed",

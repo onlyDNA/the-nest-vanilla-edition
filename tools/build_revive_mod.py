@@ -1307,8 +1307,9 @@ public final class ReviveClient {
     private static volatile float dragLockPitch = 0.0F;
     private static volatile boolean carryCamInit = false;
     private static final Set<Integer> FLIPPED_RENDER_IDS = ConcurrentHashMap.newKeySet();
-    private static final Map<UUID, double[]> LAST_MOVE_XZ = new ConcurrentHashMap<>();
+    private static final Map<UUID, double[]> LAST_TICK_XZ = new ConcurrentHashMap<>();
     private static final Map<UUID, Long> LAST_MOVE_MS = new ConcurrentHashMap<>();
+    private static final Map<UUID, Boolean> MOVING_CACHE = new ConcurrentHashMap<>();
     private static volatile Method cameraSetPosMethod;
     private static volatile boolean palBridgeLoaded = false;
     private static volatile double hudSmoothRatio = 1.0;
@@ -1360,8 +1361,9 @@ public final class ReviveClient {
         dragLockActive = false;
         carryCamInit = false;
         FLIPPED_RENDER_IDS.clear();
-        LAST_MOVE_XZ.clear();
+        LAST_TICK_XZ.clear();
         LAST_MOVE_MS.clear();
+        MOVING_CACHE.clear();
         if (palBridgeLoaded) {
             try {
                 ReviveAnimBridge.clearAll();
@@ -1369,24 +1371,34 @@ public final class ReviveClient {
         }
     }
 
+    private static void samplePlayerMovementTick(Minecraft mc) {
+        if (mc.level == null) return;
+        long now = System.currentTimeMillis();
+        for (Player p : mc.level.players()) {
+            UUID id = p.getUUID();
+            double x = p.getX();
+            double z = p.getZ();
+            double[] prev = LAST_TICK_XZ.put(id, new double[]{x, z});
+            double step = (prev != null) ? Math.hypot(x - prev[0], z - prev[1]) : 0.0;
+            double dx = p.getX() - p.xo;
+            double dz = p.getZ() - p.zo;
+            double dm = Math.hypot(p.getDeltaMovement().x, p.getDeltaMovement().z);
+            boolean movingNow = step > 0.005 || Math.hypot(dx, dz) > 0.008 || dm > 0.008 || p.walkAnimation.speed() > 0.015F;
+            if (movingNow) {
+                LAST_MOVE_MS.put(id, now);
+                MOVING_CACHE.put(id, Boolean.TRUE);
+            } else {
+                Long last = LAST_MOVE_MS.get(id);
+                MOVING_CACHE.put(id, last != null && (now - last) < 280L);
+            }
+        }
+    }
+
     private static boolean isPlayerMoving(Player p) {
         if (p == null) return false;
-        long now = System.currentTimeMillis();
-        UUID id = p.getUUID();
-        double x = p.getX();
-        double z = p.getZ();
-        double[] prev = LAST_MOVE_XZ.put(id, new double[]{x, z});
-        double step = (prev != null) ? Math.hypot(x - prev[0], z - prev[1]) : 0.0;
-        double dx = p.getX() - p.xo;
-        double dz = p.getZ() - p.zo;
-        double dm = Math.hypot(p.getDeltaMovement().x, p.getDeltaMovement().z);
-        boolean movingNow = step > 0.004 || Math.hypot(dx, dz) > 0.006 || dm > 0.008 || p.walkAnimation.speed() > 0.025F;
-        if (movingNow) {
-            LAST_MOVE_MS.put(id, now);
-            return true;
-        }
-        Long last = LAST_MOVE_MS.get(id);
-        return last != null && (now - last) < 160L;
+        Boolean cached = MOVING_CACHE.get(p.getUUID());
+        if (cached != null) return cached;
+        return p.walkAnimation.speed() > 0.015F || Math.hypot(p.getX() - p.xo, p.getZ() - p.zo) > 0.008;
     }
 
     public static boolean isPlayerCarried(Player player) {
@@ -1756,6 +1768,7 @@ public final class ReviveClient {
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer me = mc.player;
         if (me == null || mc.getConnection() == null) return;
+        samplePlayerMovementTick(mc);
 
         // Keep remotely carried players anchored identically to their carrier's feet & body yaw
         if (mc.level != null && !DOWNED_LIST.isEmpty()) {
@@ -2086,93 +2099,106 @@ public final class ReviveClient {
         float pulse = 0.5F + 0.5F * (float) Math.sin(nowNs / 1.8e8);
 
         if (self != null) {
-            int bw = 228;
-            int bh = 48;
-            int bx = (sw - bw) / 2;
-            int by = sh - 102;
             boolean reviving = self.reviveTicks() > 0 && !self.reviverName().isEmpty();
             boolean carried = !reviving && self.holdMode() == MODE_CARRY && !self.draggerUuid().isEmpty();
             boolean dragged = !reviving && !carried && self.holdMode() == MODE_DRAG && !self.draggerUuid().isEmpty();
             boolean urgent = !reviving && self.bleedTicks() <= 200;
 
-            int accent = reviving ? NEST_SAGE : ((carried || dragged) ? NEST_GOLD : (urgent ? NEST_EMBER : NEST_GOLD));
-            int barColor = reviving ? NEST_SAGE : (urgent ? NEST_EMBER : NEST_GOLD);
-            if (urgent) {
-                accent = withAlpha(NEST_EMBER, 0.72 + 0.28 * pulse);
-            }
-
-            drawSmoothRoundedCard(g, bx, by, bw, bh, 6.0F, accent);
-
-            String tagLabel;
-            String partnerName;
-            String rightStat;
-            double targetRatio;
-            if (reviving) {
-                int pct = Math.min(100, (self.reviveTicks() * 100) / self.maxReviveTicks());
-                tagLabel = "REVIVING";
-                partnerName = self.reviverName();
-                rightStat = pct + "%";
-                targetRatio = Math.min(1.0, self.reviveTicks() / (double) self.maxReviveTicks());
-            } else if (carried) {
-                tagLabel = "CARRIED";
-                partnerName = self.draggerName();
-                rightStat = formatCountdown(self.bleedTicks());
-                targetRatio = Math.max(0.0, Math.min(1.0, self.bleedTicks() / (double) self.maxBleedTicks()));
-            } else if (dragged) {
-                tagLabel = "DRAGGED";
-                partnerName = self.draggerName();
-                rightStat = formatCountdown(self.bleedTicks());
-                targetRatio = Math.max(0.0, Math.min(1.0, self.bleedTicks() / (double) self.maxBleedTicks()));
-            } else {
-                tagLabel = "WOUNDED";
-                partnerName = "";
-                rightStat = formatCountdown(self.bleedTicks());
-                targetRatio = Math.max(0.0, Math.min(1.0, self.bleedTicks() / (double) self.maxBleedTicks()));
-            }
+            double bleedRatio = Math.max(0.0, Math.min(1.0, self.bleedTicks() / (double) self.maxBleedTicks()));
+            double targetRatio = reviving
+                    ? Math.min(1.0, self.reviveTicks() / (double) self.maxReviveTicks())
+                    : bleedRatio;
             hudSmoothRatio += (targetRatio - hudSmoothRatio) * smoothAlpha;
             double targetGiveUp = Math.max(0.0, Math.min(1.0, localGiveUpTicks / 30.0));
             hudSmoothGiveUp += (targetGiveUp - hudSmoothGiveUp) * smoothAlpha;
 
-            // Status pill badge
-            float tagW = mc.font.width(tagLabel) * 0.78F + 10.0F;
-            fillSmoothRoundedRect(g, bx + 9.0F, by + 6.5F, tagW, 11.5F, 3.5F, withAlpha(accent, 0.22));
-            fillSmoothRoundedRect(g, bx + 9.0F, by + 6.5F, 2.2F, 11.5F, 1.0F, accent);
-            drawScaledText(g, mc.font, tagLabel, bx + 14.5F, by + 9.0F, 0.78F, accent, true);
-
-            int statW = mc.font.width(rightStat);
-            if (!partnerName.isEmpty()) {
-                int avail = (int) (bw - tagW - statW - 30);
-                String pClip = mc.font.plainSubstrByWidth(partnerName, Math.max(20, avail));
-                drawScaledText(g, mc.font, pClip, bx + 14.0F + tagW, by + 8.3F, 0.90F, NEST_TEXT, true);
+            // Blur background vision cleanly using MC 26.3 stratum blur (only when no screen is open)
+            if (mc.gui.screen() == null) {
+                try {
+                    g.nextStratum();
+                    g.blurBeforeThisStratum();
+                } catch (Throwable ignored) {}
             }
-            int statCol = reviving ? NEST_SAGE : (urgent ? 0xFFFF7A70 : NEST_GOLD_BRIGHT);
-            drawScaledText(g, mc.font, rightStat, bx + bw - 10.0F - statW * 0.92F, by + 8.3F, 0.92F, statCol, true);
 
-            // Smooth rounded progress track + fill
-            float barX = bx + 10.0F;
-            float barY = by + 22.0F;
-            float barW = bw - 20.0F;
-            fillSmoothRoundedRect(g, barX, barY, barW, 5.5F, 2.75F, NEST_TRACK);
+            // Progressive vision darkening & peripheral vignette as death nears
+            double darkStrength = reviving ? 0.24 : (0.34 + 0.44 * (1.0 - bleedRatio));
+            int scrimCol = withAlpha(0xFF0E0A07, darkStrength);
+            g.fill(0, 0, sw, sh, scrimCol);
+
+            int ringTint = reviving ? NEST_SAGE : (urgent ? NEST_EMBER : 0xFF080503);
+            int rings = 10;
+            for (int r = 0; r < rings; r++) {
+                double falloff = 1.0 - (r / (double) rings);
+                double bandAlpha = falloff * falloff * (reviving ? 0.16 : (urgent ? (0.30 + 0.18 * pulse) : 0.34));
+                int bandCol = withAlpha(ringTint, bandAlpha);
+                int thickY = Math.max(2, (int) Math.round(sh * 0.036));
+                int thickX = Math.max(2, (int) Math.round(sw * 0.034));
+                int yTop = r * thickY;
+                int yBot = sh - (r + 1) * thickY;
+                int xLeft = r * thickX;
+                int xRight = sw - (r + 1) * thickX;
+                if (yBot > yTop) {
+                    g.fill(0, yTop, sw, yTop + thickY, bandCol);
+                    g.fill(0, yBot, sw, yBot + thickY, bandCol);
+                }
+                if (xRight > xLeft && yBot > yTop + thickY * 2) {
+                    g.fill(xLeft, yTop + thickY, xLeft + thickX, yBot, bandCol);
+                    g.fill(xRight, yTop + thickY, xRight + thickX, yBot, bandCol);
+                }
+            }
+
+            int accent = reviving ? NEST_SAGE : (urgent ? withAlpha(NEST_EMBER, 0.78 + 0.22 * pulse) : NEST_GOLD);
+            int barColor = reviving ? NEST_SAGE : (urgent ? NEST_EMBER : NEST_GOLD);
+
+            // Centered status text & time until death
+            float cy = sh * 0.5F - 24.0F;
+            String titleTxt = reviving
+                    ? ("BEING REVIVED BY " + self.reviverName().toUpperCase(Locale.ROOT))
+                    : carried
+                    ? ("WOUNDED  ·  CARRIED BY " + self.draggerName().toUpperCase(Locale.ROOT))
+                    : dragged
+                    ? ("WOUNDED  ·  DRAGGED BY " + self.draggerName().toUpperCase(Locale.ROOT))
+                    : "YOU ARE WOUNDED";
+            float titleW = mc.font.width(titleTxt) * 1.15F;
+            drawScaledText(g, mc.font, titleTxt, (sw - titleW) * 0.5F, cy - 16.0F, 1.15F, accent, true);
+
+            String timeTxt = reviving
+                    ? ("Stabilizing... " + Math.min(100, (self.reviveTicks() * 100) / self.maxReviveTicks()) + "%")
+                    : (formatCountdown(self.bleedTicks()) + " until death");
+            int timeCol = reviving ? NEST_SAGE : (urgent ? 0xFFFF7A70 : NEST_GOLD_BRIGHT);
+            float timeW = mc.font.width(timeTxt) * 1.38F;
+            drawScaledText(g, mc.font, timeTxt, (sw - timeW) * 0.5F, cy + 2.0F, 1.38F, timeCol, true);
+
+            float barW = 190.0F;
+            float barX = (sw - barW) * 0.5F;
+            float barY = cy + 21.0F;
+            fillSmoothRoundedRect(g, barX, barY, barW, 4.5F, 2.25F, 0xCC120D0A);
             float fillW = (float) (barW * Math.max(0.0, Math.min(1.0, hudSmoothRatio)));
-            if (fillW > 2.5F) {
-                fillSmoothRoundedRect(g, barX, barY, fillW, 5.5F, 2.75F, barColor);
-                fillSmoothRoundedRect(g, barX + 1.0F, barY + 0.7F, Math.max(1.0F, fillW - 2.0F), 1.4F, 0.7F, 0x45FFF6E6);
+            if (fillW > 2.2F) {
+                fillSmoothRoundedRect(g, barX, barY, fillW, 4.5F, 2.25F, barColor);
+                fillSmoothRoundedRect(g, barX + 1.0F, barY + 0.6F, Math.max(1.0F, fillW - 2.0F), 1.2F, 0.6F, 0x45FFF6E6);
             }
 
-            // Bottom subtle Give-Up bar & prompt
+            String warnTxt = "Your loot will be lost and left inside your corpse";
+            float warnW = mc.font.width(warnTxt) * 0.86F;
+            drawScaledText(g, mc.font, warnTxt, (sw - warnW) * 0.5F, cy + 31.0F, 0.86F, 0xFFE8D8C6, true);
+
             if (localGiveUpTicks > 0 || hudSmoothGiveUp > 0.02) {
                 int gp = Math.min(100, (localGiveUpTicks * 100) / 30);
-                String gTxt = "GIVING UP... " + gp + "%";
-                float gw = mc.font.width(gTxt) * 0.80F;
-                drawScaledText(g, mc.font, gTxt, bx + (bw - gw) * 0.5F, by + 33.0F, 0.80F, NEST_GOLD_BRIGHT, true);
-                float gFill = (float) ((bw - 16.0) * Math.max(0.0, Math.min(1.0, hudSmoothGiveUp)));
+                String gTxt = "Giving up... " + gp + "%";
+                float gw = mc.font.width(gTxt) * 0.84F;
+                drawScaledText(g, mc.font, gTxt, (sw - gw) * 0.5F, cy + 47.0F, 0.84F, NEST_GOLD_BRIGHT, true);
+                float gbW = 128.0F;
+                float gbX = (sw - gbW) * 0.5F;
+                fillSmoothRoundedRect(g, gbX, cy + 59.0F, gbW, 2.8F, 1.4F, 0xAA120D0A);
+                float gFill = (float) (gbW * Math.max(0.0, Math.min(1.0, hudSmoothGiveUp)));
                 if (gFill > 2.0F) {
-                    fillSmoothRoundedRect(g, bx + 8.0F, by + bh - 3.2F, gFill, 2.2F, 1.1F, NEST_GOLD);
+                    fillSmoothRoundedRect(g, gbX, cy + 59.0F, gFill, 2.8F, 1.4F, NEST_GOLD);
                 }
             } else {
                 String gTxt = "Hold [SPACE] to Give Up";
                 float gw = mc.font.width(gTxt) * 0.80F;
-                drawScaledText(g, mc.font, gTxt, bx + (bw - gw) * 0.5F, by + 33.5F, 0.80F, NEST_MUTED, false);
+                drawScaledText(g, mc.font, gTxt, (sw - gw) * 0.5F, cy + 48.0F, 0.80F, NEST_MUTED, true);
             }
             return;
         }
@@ -2407,10 +2433,16 @@ import com.zigythebird.playeranimcore.animation.Animation;
 import com.zigythebird.playeranimcore.animation.AnimationController;
 import com.zigythebird.playeranimcore.animation.AnimationData;
 import com.zigythebird.playeranimcore.animation.RawAnimation;
+import com.zigythebird.playeranimcore.animation.layered.AnimationSnapshot;
+import com.zigythebird.playeranimcore.animation.layered.modifier.AbstractFadeModifier;
 import com.zigythebird.playeranimcore.api.firstPerson.FirstPersonMode;
+import com.zigythebird.playeranimcore.bones.PlayerAnimBone;
+import com.zigythebird.playeranimcore.bones.ToggleablePlayerAnimBone;
+import com.zigythebird.playeranimcore.easing.EasingType;
 import com.zigythebird.playeranimcore.enums.PlayState;
 import com.zigythebird.playeranimcore.enums.State;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.WeakHashMap;
@@ -2432,13 +2464,34 @@ public final class ReviveAnimBridge {
 
     private static volatile boolean registered = false;
 
+    private static final class NestCarryController extends PlayerAnimationController {
+        NestCarryController(Avatar avatar) {
+            super(avatar, ReviveAnimBridge::handleState);
+        }
+
+        void startSmoothFade(int ticks) {
+            removeAllModifiers();
+            Map<String, ToggleablePlayerAnimBone> snap = new HashMap<>();
+            for (PlayerAnimBone bone : activeBones.values()) {
+                if (bone != null) {
+                    snap.put(bone.getName(), new ToggleablePlayerAnimBone(bone));
+                }
+            }
+            if (!snap.isEmpty()) {
+                AbstractFadeModifier fade = AbstractFadeModifier.standardFadeIn(ticks, EasingType.EASE_IN_OUT_SINE);
+                fade.setTransitionAnimation(new AnimationSnapshot(snap));
+                addModifierLast(fade);
+            }
+        }
+    }
+
     private ReviveAnimBridge() {}
 
     public static void init() {
         if (registered) return;
         registered = true;
         PlayerAnimationFactory.ANIMATION_DATA_FACTORY.registerFactory(FACTORY_ID, 5000, avatar -> {
-            PlayerAnimationController ctrl = new PlayerAnimationController(avatar, ReviveAnimBridge::handleState);
+            NestCarryController ctrl = new NestCarryController(avatar);
             ctrl.setFirstPersonMode(FirstPersonMode.NONE);
             CONTROLLERS.put(ctrl, ReviveClient.CarryAnimState.NONE);
             return ctrl;
@@ -2506,6 +2559,12 @@ public final class ReviveAnimBridge {
         if (targetAnim == null) {
             CONTROLLERS.put(pac, ReviveClient.CarryAnimState.NONE);
             return PlayState.STOP;
+        }
+
+        ReviveClient.CarryAnimState prev = CONTROLLERS.getOrDefault(pac, ReviveClient.CarryAnimState.NONE);
+        if (pac.getAnimationState() == State.RUNNING && prev != ReviveClient.CarryAnimState.NONE && prev != desired
+                && pac instanceof NestCarryController ncc) {
+            ncc.startSmoothFade(6);
         }
 
         CONTROLLERS.put(pac, desired);
