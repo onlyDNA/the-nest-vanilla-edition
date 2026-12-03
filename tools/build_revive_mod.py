@@ -2686,6 +2686,13 @@ def build_pal_animations():
         bones = clip.get("bones", {})
         if "body" in bones:
             bones["torso"] = bones.pop("body")
+        if "head" in bones and "position" in bones["head"] and isinstance(bones["head"]["position"], dict):
+            torso_pos = bones.get("torso", {}).get("position", {})
+            h_pos = bones["head"]["position"]
+            for ts, hv in list(h_pos.items()):
+                bv = torso_pos.get(ts)
+                ny = round((bv[1] - 0.15) if isinstance(bv, list) else (hv[1] - 2.15), 4)
+                h_pos[ts] = [hv[0], ny, -2.25]
         if "waist" not in bones:
             t_len = str(clip.get("animation_length", 2.4))
             bones["waist"] = {
