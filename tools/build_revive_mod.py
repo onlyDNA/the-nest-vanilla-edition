@@ -262,7 +262,7 @@ public final class ReviveServerManager {
     private static final Identifier NO_STEP_MOD_ID = Identifier.fromNamespaceAndPath(NestReviveMod.MODID, "no_step_up");
     private static final AttributeModifier NO_STEP_MOD = new AttributeModifier(NO_STEP_MOD_ID, -1.0, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
     private static final Identifier CARRY_SLOW_MOD_ID = Identifier.fromNamespaceAndPath(NestReviveMod.MODID, "carry_slow");
-    private static final AttributeModifier CARRY_SLOW_MOD = new AttributeModifier(CARRY_SLOW_MOD_ID, -0.45, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+    private static final AttributeModifier CARRY_SLOW_MOD = new AttributeModifier(CARRY_SLOW_MOD_ID, -0.38, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
     private static final String CARRY_TEAM_NAME = "nest_revive_carry";
 
     private static final class DownedEntry {
@@ -1588,7 +1588,7 @@ public final class ReviveClient {
             return;
         }
         // Only restrict shoulder/ground cone in First Person so F5 / V 3D camera can orbit freely
-        if (!mc.options.getCameraType().isFirstPerson()) {
+        if (!mc.options.getCameraType().isFirstPerson() || mc.gameRenderer.mainCamera().isDetached()) {
             return;
         }
         float yawDiff = Mth.wrapDegrees(me.getYRot() - backYaw);
@@ -1677,29 +1677,7 @@ public final class ReviveClient {
         Vec3 draggerPos = dragger.getPosition(pt);
 
         if (cam.isDetached()) {
-            // Center F5 and Punchy 3D camera (V) directly on the carried player on carrier's shoulders
-            Vec3 pivot = new Vec3(draggerPos.x, draggerPos.y + 1.55, draggerPos.z);
-            Vector3fc fwd = cam.forwardVector();
-            double dist = 3.1;
-            Vec3 target = pivot.add(-fwd.x() * dist, -fwd.y() * dist, -fwd.z() * dist);
-            if (mc.level != null) {
-                BlockHitResult hit = mc.level.clip(new ClipContext(pivot, target, ClipContext.Block.VISUAL, ClipContext.Fluid.NONE, me));
-                if (hit.getType() != HitResult.Type.MISS) {
-                    Vec3 hp = hit.getLocation();
-                    double hd = pivot.distanceTo(hp);
-                    if (hd > 0.35) {
-                        double s = (hd - 0.15) / hd;
-                        target = new Vec3(
-                                pivot.x + (hp.x - pivot.x) * s,
-                                pivot.y + (hp.y - pivot.y) * s,
-                                pivot.z + (hp.z - pivot.z) * s
-                        );
-                    } else {
-                        target = hp;
-                    }
-                }
-            }
-            setCameraPosSafe(cam, target.x, target.y, target.z);
+            // Let F5 and Punchy 3D camera (V) run their native damped camera solver cleanly
             return;
         }
 
@@ -2011,13 +1989,16 @@ public final class ReviveClient {
             return;
         }
         DownedView held = findHeldTarget(me);
-        if (held != null && (held.holdMode() == MODE_DRAG || held.holdMode() == MODE_CARRY)) {
-            // Carrier & dragger are both forced into crouch instead of slowness
-            ClientInput ci = event.getInput();
-            Input k = ci.keyPresses;
-            boolean allowJump = (held.holdMode() == MODE_CARRY) && k.jump();
-            ci.keyPresses = new Input(k.forward(), k.backward(), k.left(), k.right(), allowJump, true, false);
-            me.setSprinting(false);
+        if (held != null) {
+            if (held.holdMode() == MODE_DRAG) {
+                // Dragger is forced into crouch while pulling on the ground
+                ClientInput ci = event.getInput();
+                Input k = ci.keyPresses;
+                ci.keyPresses = new Input(k.forward(), k.backward(), k.left(), k.right(), false, true, false);
+                me.setSprinting(false);
+            } else if (held.holdMode() == MODE_CARRY) {
+                me.setSprinting(false);
+            }
         }
     }
 
