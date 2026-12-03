@@ -287,6 +287,8 @@ public final class ReviveServerManager {
         double throwVz = 0.0;
         int throwProtectTicks = 0;
         String prevTeamName = null;
+        int carrierMoveHoldTicks = 0;
+        boolean carrierMoving = false;
 
         DownedEntry(UUID playerId, String playerName, DamageSource fatalSource, int maxBleedoutTicks, int maxReviveTicks, int graceTicks) {
             this.playerId = playerId;
@@ -963,8 +965,9 @@ public final class ReviveServerManager {
             if (victim.containerMenu != victim.inventoryMenu) {
                 victim.closeContainer();
             }
-            if (victim.getForcedPose() != Pose.SWIMMING) {
-                victim.setForcedPose(Pose.SWIMMING);
+            Pose desiredVictimPose = (entry.holdMode == MODE_CARRY) ? Pose.STANDING : Pose.SWIMMING;
+            if (victim.getForcedPose() != desiredVictimPose) {
+                victim.setForcedPose(desiredVictimPose);
             }
             if (victim.getRemainingFireTicks() > 0 && !victim.isInLava()) {
                 victim.clearFire();
@@ -990,6 +993,8 @@ public final class ReviveServerManager {
                     entry.draggerId = null;
                     entry.draggerName = "";
                     entry.holdMode = MODE_NONE;
+                    entry.carrierMoveHoldTicks = 0;
+                    entry.carrierMoving = false;
                     victim.noPhysics = false;
                     victim.setNoGravity(false);
                     dirty = true;
@@ -1004,6 +1009,13 @@ public final class ReviveServerManager {
                     double sx = dragger.getX();
                     double sy = dragger.getY();
                     double sz = dragger.getZ();
+                    double movedSq = (sx - entry.dragX) * (sx - entry.dragX) + (sz - entry.dragZ) * (sz - entry.dragZ);
+                    if (movedSq > 0.000016) {
+                        entry.carrierMoveHoldTicks = 4;
+                    } else if (entry.carrierMoveHoldTicks > 0) {
+                        entry.carrierMoveHoldTicks--;
+                    }
+                    entry.carrierMoving = entry.carrierMoveHoldTicks > 0;
                     entry.dragX = sx;
                     entry.dragY = sy;
                     entry.dragZ = sz;
@@ -1157,7 +1169,8 @@ public final class ReviveServerManager {
                     .append(entry.throwSeq).append("|")
                     .append(String.format(java.util.Locale.ROOT, "%.3f", entry.throwVx)).append("|")
                     .append(String.format(java.util.Locale.ROOT, "%.3f", entry.throwVy)).append("|")
-                    .append(String.format(java.util.Locale.ROOT, "%.3f", entry.throwVz));
+                    .append(String.format(java.util.Locale.ROOT, "%.3f", entry.throwVz)).append("|")
+                    .append(entry.carrierMoving ? "1" : "0");
         }
         return sb.toString();
     }
@@ -1284,7 +1297,8 @@ public final class ReviveClient {
             int throwSeq,
             double throwVx,
             double throwVy,
-            double throwVz
+            double throwVz,
+            boolean carrierMoving
     ) {}
 
     public enum CarryAnimState {
@@ -1412,7 +1426,9 @@ public final class ReviveClient {
         for (DownedView v : DOWNED_LIST) {
             if (v.holdMode() != MODE_CARRY) continue;
             if (uid.equals(v.draggerUuid())) {
-                return isPlayerMoving(player) ? CarryAnimState.CARRIER_WALK : CarryAnimState.CARRIER_IDLE;
+                return (v.carrierMoving() || isPlayerMoving(player))
+                        ? CarryAnimState.CARRIER_WALK
+                        : CarryAnimState.CARRIER_IDLE;
             }
             if (uid.equals(v.uuid())) {
                 Minecraft mc = Minecraft.getInstance();
@@ -1425,7 +1441,9 @@ public final class ReviveClient {
                         }
                     }
                 }
-                return isPlayerMoving(carrier) ? CarryAnimState.CARRIED_WALK : CarryAnimState.CARRIED_IDLE;
+                return (v.carrierMoving() || isPlayerMoving(carrier))
+                        ? CarryAnimState.CARRIED_WALK
+                        : CarryAnimState.CARRIED_IDLE;
             }
         }
         return CarryAnimState.NONE;
@@ -1458,7 +1476,8 @@ public final class ReviveClient {
                             parseInt(p[17], 0),
                             parseDouble(p[18], 0.0),
                             parseDouble(p[19], 0.0),
-                            parseDouble(p[20], 0.0)
+                            parseDouble(p[20], 0.0),
+                            p.length >= 22 && "1".equals(p[21].trim())
                     ));
                 }
             }
@@ -1768,7 +1787,6 @@ public final class ReviveClient {
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer me = mc.player;
         if (me == null || mc.getConnection() == null) return;
-        samplePlayerMovementTick(mc);
 
         // Keep remotely carried players anchored identically to their carrier's feet & body yaw
         if (mc.level != null && !DOWNED_LIST.isEmpty()) {
@@ -1916,11 +1934,12 @@ public final class ReviveClient {
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer me = mc.player;
         if (me == null || mc.getConnection() == null) return;
+        samplePlayerMovementTick(mc);
 
         DownedView self = findSelf(me);
         if (self != null) {
             wasSelfDowned = true;
-            me.setForcedPose(Pose.SWIMMING);
+            me.setForcedPose(self.holdMode() == MODE_CARRY ? Pose.STANDING : Pose.SWIMMING);
             me.setSprinting(false);
             while (mc.options.keyInventory.consumeClick()) {}
             if (mc.gui.screen() instanceof AbstractContainerScreen<?>) {
@@ -2112,40 +2131,41 @@ public final class ReviveClient {
             double targetGiveUp = Math.max(0.0, Math.min(1.0, localGiveUpTicks / 30.0));
             hudSmoothGiveUp += (targetGiveUp - hudSmoothGiveUp) * smoothAlpha;
 
-            // Blur background vision cleanly using MC 26.3 stratum blur (only when no screen is open)
+            // Gentle vision blur (radius 1 normally, 2 when low time, 0 when reviving) so world remains readable
             if (mc.gui.screen() == null) {
                 try {
-                    g.nextStratum();
-                    g.blurBeforeThisStratum();
+                    int blurRadius = reviving ? 0 : (bleedRatio <= 0.35 ? 2 : 1);
+                    if (blurRadius > 0) {
+                        mc.gameRenderer.gameRenderState().optionsRenderState.menuBackgroundBlurriness = blurRadius;
+                        g.nextStratum();
+                        g.blurBeforeThisStratum();
+                    }
                 } catch (Throwable ignored) {}
             }
 
-            // Progressive vision darkening & peripheral vignette as death nears
-            double darkStrength = reviving ? 0.24 : (0.34 + 0.44 * (1.0 - bleedRatio));
+            // Progressive vision darkening & smooth GPU-interpolated edge vignette (zero boxy corner steps)
+            double darkStrength = reviving ? 0.20 : (0.30 + 0.42 * (1.0 - bleedRatio));
             int scrimCol = withAlpha(0xFF0E0A07, darkStrength);
             g.fill(0, 0, sw, sh, scrimCol);
 
             int ringTint = reviving ? NEST_SAGE : (urgent ? NEST_EMBER : 0xFF080503);
-            int rings = 10;
-            for (int r = 0; r < rings; r++) {
-                double falloff = 1.0 - (r / (double) rings);
-                double bandAlpha = falloff * falloff * (reviving ? 0.16 : (urgent ? (0.30 + 0.18 * pulse) : 0.34));
-                int bandCol = withAlpha(ringTint, bandAlpha);
-                int thickY = Math.max(2, (int) Math.round(sh * 0.036));
-                int thickX = Math.max(2, (int) Math.round(sw * 0.034));
-                int yTop = r * thickY;
-                int yBot = sh - (r + 1) * thickY;
-                int xLeft = r * thickX;
-                int xRight = sw - (r + 1) * thickX;
-                if (yBot > yTop) {
-                    g.fill(0, yTop, sw, yTop + thickY, bandCol);
-                    g.fill(0, yBot, sw, yBot + thickY, bandCol);
-                }
-                if (xRight > xLeft && yBot > yTop + thickY * 2) {
-                    g.fill(xLeft, yTop + thickY, xLeft + thickX, yBot, bandCol);
-                    g.fill(xRight, yTop + thickY, xRight + thickX, yBot, bandCol);
-                }
-            }
+            double edgeAlpha = reviving ? 0.24 : (urgent ? (0.48 + 0.18 * pulse) : (0.44 + 0.20 * (1.0 - bleedRatio)));
+            int edgeCol = withAlpha(ringTint, edgeAlpha);
+            int clearCol = ringTint & 0x00FFFFFF;
+            int edgeY = Math.max(24, (int) Math.round(sh * 0.36));
+            int edgeX = Math.max(24, (int) Math.round(sw * 0.26));
+            g.fillGradient(0, 0, sw, edgeY, edgeCol, clearCol);
+            g.fillGradient(0, sh - edgeY, sw, sh, clearCol, edgeCol);
+            g.pose().pushMatrix();
+            g.pose().translate(0.0F, (float) sh);
+            g.pose().rotate((float) (-Math.PI / 2.0));
+            g.fillGradient(0, 0, sh, edgeX, edgeCol, clearCol);
+            g.pose().popMatrix();
+            g.pose().pushMatrix();
+            g.pose().translate((float) sw, 0.0F);
+            g.pose().rotate((float) (Math.PI / 2.0));
+            g.fillGradient(0, 0, sh, edgeX, edgeCol, clearCol);
+            g.pose().popMatrix();
 
             int accent = reviving ? NEST_SAGE : (urgent ? withAlpha(NEST_EMBER, 0.78 + 0.22 * pulse) : NEST_GOLD);
             int barColor = reviving ? NEST_SAGE : (urgent ? NEST_EMBER : NEST_GOLD);
@@ -2719,9 +2739,9 @@ def build_pal_animations():
                 rx_pos, ry_pos, rz_pos = _sample_vec3_map(pos_map, t)
                 rx, ry, rz = _sample_vec3_map(rot_map, t)
                 dx, dy, dz = _rot_zyx_y12(rx, ry, rz)
-                # Center across carrier's upper back matching Blockbench (+2.7 X center, -2.5 Y seat, +2.0 Z back)
+                # Center across carrier's upper back matching Blockbench (-1.2 X left, -2.5 Y seat, +2.0 Z back)
                 new_pos[ts] = [
-                    round(rx_pos - dx + 2.7, 4),
+                    round(rx_pos - dx - 1.2, 4),
                     round(ry_pos - 12.0 + dy - 2.5, 4),
                     round(rz_pos + dz + 2.0, 4),
                 ]
