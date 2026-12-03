@@ -2541,6 +2541,11 @@ public final class ReviveAnimBridge {
             this.currentAnimation = null;
             this.needsAnimationReload = true;
         }
+
+        void prepareRestart() {
+            this.needsAnimationReload = true;
+            this.currentRawAnimation = null;
+        }
     }
 
     private ReviveAnimBridge() {}
@@ -2631,8 +2636,7 @@ public final class ReviveAnimBridge {
         if (pac instanceof NestCarryController ncc) {
             if (pac.getAnimationState() != State.RUNNING) {
                 // Ensure stopped controllers never skip restarting on repeat pickups
-                ncc.needsAnimationReload = true;
-                ncc.currentRawAnimation = null;
+                ncc.prepareRestart();
             } else if (prev != ReviveClient.CarryAnimState.NONE && prev != desired) {
                 ncc.startSmoothFade(6);
             }
