@@ -1224,7 +1224,9 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
@@ -1305,6 +1307,8 @@ public final class ReviveClient {
     private static volatile float dragLockPitch = 0.0F;
     private static volatile boolean carryCamInit = false;
     private static final Set<Integer> FLIPPED_RENDER_IDS = ConcurrentHashMap.newKeySet();
+    private static final Map<UUID, double[]> LAST_MOVE_XZ = new ConcurrentHashMap<>();
+    private static final Map<UUID, Long> LAST_MOVE_MS = new ConcurrentHashMap<>();
     private static volatile Method cameraSetPosMethod;
     private static volatile boolean palBridgeLoaded = false;
     private static volatile double hudSmoothRatio = 1.0;
@@ -1356,6 +1360,8 @@ public final class ReviveClient {
         dragLockActive = false;
         carryCamInit = false;
         FLIPPED_RENDER_IDS.clear();
+        LAST_MOVE_XZ.clear();
+        LAST_MOVE_MS.clear();
         if (palBridgeLoaded) {
             try {
                 ReviveAnimBridge.clearAll();
@@ -1365,10 +1371,22 @@ public final class ReviveClient {
 
     private static boolean isPlayerMoving(Player p) {
         if (p == null) return false;
+        long now = System.currentTimeMillis();
+        UUID id = p.getUUID();
+        double x = p.getX();
+        double z = p.getZ();
+        double[] prev = LAST_MOVE_XZ.put(id, new double[]{x, z});
+        double step = (prev != null) ? Math.hypot(x - prev[0], z - prev[1]) : 0.0;
         double dx = p.getX() - p.xo;
         double dz = p.getZ() - p.zo;
         double dm = Math.hypot(p.getDeltaMovement().x, p.getDeltaMovement().z);
-        return p.walkAnimation.speed() > 0.04F || Math.hypot(dx, dz) > 0.015 || dm > 0.015;
+        boolean movingNow = step > 0.004 || Math.hypot(dx, dz) > 0.006 || dm > 0.008 || p.walkAnimation.speed() > 0.025F;
+        if (movingNow) {
+            LAST_MOVE_MS.put(id, now);
+            return true;
+        }
+        Long last = LAST_MOVE_MS.get(id);
+        return last != null && (now - last) < 160L;
     }
 
     public static boolean isPlayerCarried(Player player) {
@@ -1703,6 +1721,7 @@ public final class ReviveClient {
                 event.getRenderState().swimAmount = 0.0F;
                 event.getRenderState().isVisuallySwimming = false;
                 event.getRenderState().isCrouching = false;
+                event.getRenderState().pose = Pose.STANDING;
                 for (Player p : mc.level.players()) {
                     if (v.draggerUuid().equals(p.getUUID().toString())) {
                         float pt = mc.getDeltaTracker().getGameTimeDeltaPartialTick(true);
@@ -2388,9 +2407,7 @@ import com.zigythebird.playeranimcore.animation.Animation;
 import com.zigythebird.playeranimcore.animation.AnimationController;
 import com.zigythebird.playeranimcore.animation.AnimationData;
 import com.zigythebird.playeranimcore.animation.RawAnimation;
-import com.zigythebird.playeranimcore.animation.layered.modifier.AbstractFadeModifier;
 import com.zigythebird.playeranimcore.api.firstPerson.FirstPersonMode;
-import com.zigythebird.playeranimcore.easing.EasingType;
 import com.zigythebird.playeranimcore.enums.PlayState;
 import com.zigythebird.playeranimcore.enums.State;
 import java.util.Collections;
@@ -2489,13 +2506,6 @@ public final class ReviveAnimBridge {
         if (targetAnim == null) {
             CONTROLLERS.put(pac, ReviveClient.CarryAnimState.NONE);
             return PlayState.STOP;
-        }
-
-        ReviveClient.CarryAnimState prev = CONTROLLERS.getOrDefault(pac, ReviveClient.CarryAnimState.NONE);
-        if (pac.getAnimationState() == State.RUNNING && prev != ReviveClient.CarryAnimState.NONE && prev != desired) {
-            CONTROLLERS.put(pac, desired);
-            pac.replaceAnimationWithFade(AbstractFadeModifier.standardFadeIn(3, EasingType.EASE_IN_OUT_SINE), targetId, false);
-            return PlayState.CONTINUE;
         }
 
         CONTROLLERS.put(pac, desired);
@@ -2650,18 +2660,14 @@ def build_pal_animations():
                 rx_pos, ry_pos, rz_pos = _sample_vec3_map(pos_map, t)
                 rx, ry, rz = _sample_vec3_map(rot_map, t)
                 dx, dy, dz = _rot_zyx_y12(rx, ry, rz)
-                # Subtle alignment across carrier shoulders (+1.5 X right, +0.4 Y up, +0.4 Z back)
+                # Center across carrier's upper back matching Blockbench (+2.7 X center, -2.5 Y seat, +2.0 Z back)
                 new_pos[ts] = [
-                    round(rx_pos - dx + 1.5, 4),
-                    round(ry_pos - 12.0 + dy + 0.4, 4),
-                    round(rz_pos + dz + 0.4, 4),
+                    round(rx_pos - dx + 2.7, 4),
+                    round(ry_pos - 12.0 + dy - 2.5, 4),
+                    round(rz_pos + dz + 2.0, 4),
                 ]
                 new_rot[ts] = [round(rx, 4), round(ry, 4), round(rz, 4)]
             bones["body"] = {"rotation": new_rot, "position": new_pos}
-        if "right_arm" in bones and "rotation" in bones["right_arm"]:
-            ra_rot = bones["right_arm"]["rotation"]
-            for ts, rv in list(ra_rot.items()):
-                ra_rot[ts] = [round(rv[0] - 10.0, 4), round(rv[1] - 24.0, 4), round(rv[2] + 20.0, 4)]
     out["assets/nest_revive/player_animations/being_carried.animation.json"] = json.dumps(bc, indent=2)
 
     cr = json.load(open(os.path.join(anim_src, "carrying.animation.json"), "r", encoding="utf-8"))
