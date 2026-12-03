@@ -157,7 +157,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
-public record ReviveHoldPayload(boolean dragPressed, boolean carryPressed, boolean throwPressed, boolean giveUpHeld) implements CustomPacketPayload {
+public record ReviveHoldPayload(boolean dragPressed, boolean carryPressed, boolean throwPressed, float throwPower, boolean giveUpHeld) implements CustomPacketPayload {
 
     public static final CustomPacketPayload.Type<ReviveHoldPayload> TYPE =
             new CustomPacketPayload.Type<>(Identifier.fromNamespaceAndPath(NestReviveMod.MODID, "revive_hold"));
@@ -169,11 +169,12 @@ public record ReviveHoldPayload(boolean dragPressed, boolean carryPressed, boole
         buf.writeBoolean(p.dragPressed());
         buf.writeBoolean(p.carryPressed());
         buf.writeBoolean(p.throwPressed());
+        buf.writeFloat(p.throwPower());
         buf.writeBoolean(p.giveUpHeld());
     }
 
     private static ReviveHoldPayload decode(RegistryFriendlyByteBuf buf) {
-        return new ReviveHoldPayload(buf.readBoolean(), buf.readBoolean(), buf.readBoolean(), buf.readBoolean());
+        return new ReviveHoldPayload(buf.readBoolean(), buf.readBoolean(), buf.readBoolean(), buf.readFloat(), buf.readBoolean());
     }
 
     @Override
@@ -188,7 +189,7 @@ public record ReviveHoldPayload(boolean dragPressed, boolean carryPressed, boole
     private static void handleServer(ReviveHoldPayload payload, IPayloadContext ctx) {
         ctx.enqueueWork(() -> {
             if (ctx.player() instanceof ServerPlayer sp) {
-                ReviveServerManager.handleClientInput(sp, payload.dragPressed(), payload.carryPressed(), payload.throwPressed(), payload.giveUpHeld());
+                ReviveServerManager.handleClientInput(sp, payload.dragPressed(), payload.carryPressed(), payload.throwPressed(), payload.throwPower(), payload.giveUpHeld());
             }
         });
     }
@@ -667,7 +668,7 @@ public final class ReviveServerManager {
         carrier.level().playSound(null, carrier.getX(), carrier.getY(), carrier.getZ(), SoundEvents.ARMOR_EQUIP_LEATHER.value(), SoundSource.PLAYERS, 0.8F, 0.85F);
     }
 
-    public static void handleClientInput(ServerPlayer sp, boolean dragPressed, boolean carryPressed, boolean throwPressed, boolean giveUpHeld) {
+    public static void handleClientInput(ServerPlayer sp, boolean dragPressed, boolean carryPressed, boolean throwPressed, float throwPower, boolean giveUpHeld) {
         UUID actorId = sp.getUUID();
         if (giveUpHeld) GIVEUP_HOLDING.add(actorId);
         else GIVEUP_HOLDING.remove(actorId);
@@ -717,23 +718,29 @@ public final class ReviveServerManager {
                 }
             }
         } else if (throwPressed && held != null && held.holdMode == MODE_CARRY) {
-            ServerPlayer victim = srv.getPlayerList().getPlayer(held.playerId);
-            Vec3 look = sp.getLookAngle();
-            double lx = look.x, lz = look.z;
-            double ll = Math.hypot(lx, lz);
-            if (ll < 1e-4) { lx = 0.0; lz = 1.0; } else { lx /= ll; lz /= ll; }
-            double startX = sp.getX() + lx * 0.65;
-            double startY = sp.getY() + 1.35;
-            double startZ = sp.getZ() + lz * 0.65;
-            BlockPos launchPos = BlockPos.containing(startX, startY, startZ);
-            if (sp.level().getBlockState(launchPos).isSolid()) {
-                startX = sp.getX();
-                startY = sp.getY() + 1.15;
-                startZ = sp.getZ();
-            }
-            double vx = lx * 0.36;
-            double vy = Math.max(0.36, Math.min(0.52, 0.40 + look.y * 0.14));
-            double vz = lz * 0.36;
+            float power = Math.max(0.0F, Math.min(1.0F, throwPower));
+            if (power <= 0.05F) {
+                dropCarriedPlayer(srv, sp, held, true);
+                changed = true;
+            } else {
+                ServerPlayer victim = srv.getPlayerList().getPlayer(held.playerId);
+                Vec3 look = sp.getLookAngle();
+                double lx = look.x, lz = look.z;
+                double ll = Math.hypot(lx, lz);
+                if (ll < 1e-4) { lx = 0.0; lz = 1.0; } else { lx /= ll; lz /= ll; }
+                double startX = sp.getX() + lx * 0.65;
+                double startY = sp.getY() + 1.35;
+                double startZ = sp.getZ() + lz * 0.65;
+                BlockPos launchPos = BlockPos.containing(startX, startY, startZ);
+                if (sp.level().getBlockState(launchPos).isSolid()) {
+                    startX = sp.getX();
+                    startY = sp.getY() + 1.15;
+                    startZ = sp.getZ();
+                }
+                double baseVy = Math.max(0.36, Math.min(0.52, 0.40 + look.y * 0.14));
+                double vx = lx * (0.36 * power);
+                double vy = 0.14 + (baseVy - 0.14) * power;
+                double vz = lz * (0.36 * power);
 
             held.draggerId = null;
             held.draggerName = "";
@@ -762,7 +769,8 @@ public final class ReviveServerManager {
                 victim.resetFallDistance();
                 victim.connection.resetPosition();
             }
-            sp.level().playSound(null, sp.getX(), sp.getY(), sp.getZ(), SoundEvents.PLAYER_ATTACK_SWEEP, SoundSource.PLAYERS, 0.9F, 0.85F);
+            sp.level().playSound(null, sp.getX(), sp.getY(), sp.getZ(), SoundEvents.PLAYER_ATTACK_SWEEP, SoundSource.PLAYERS, 0.9F, (float) (0.72 + 0.25 * power));
+            }
             changed = true;
         } else if (dragPressed) {
             if (held != null) {
@@ -1025,7 +1033,6 @@ public final class ReviveServerManager {
                     victim.setPos(sx, sy, sz);
                     victim.setDeltaMovement(Vec3.ZERO);
                     victim.resetFallDistance();
-                    victim.connection.resetPosition();
                     dirty = true;
                 } else {
                     // Crouched ground drag: neither dragger nor victim can climb blocks
@@ -1331,6 +1338,9 @@ public final class ReviveClient {
     private static volatile boolean palBridgeLoaded = false;
     private static volatile double hudSmoothRatio = 1.0;
     private static volatile double hudSmoothGiveUp = 0.0;
+    private static volatile boolean throwCharging = false;
+    private static volatile int throwChargeTicks = 0;
+    private static volatile double hudSmoothThrowCharge = 0.0;
     private static volatile long hudLastFrameNs = 0L;
 
     // The Nest Signature Palette (matching Nest Launcher & FancyMenu UI)
@@ -1374,6 +1384,9 @@ public final class ReviveClient {
         wasSelfCarried = false;
         lastGiveUpHeld = false;
         localGiveUpTicks = 0;
+        throwCharging = false;
+        throwChargeTicks = 0;
+        hudSmoothThrowCharge = 0.0;
         lastThrowSeq = -1;
         dragLockActive = false;
         carryCamInit = false;
@@ -1400,13 +1413,13 @@ public final class ReviveClient {
             double dx = p.getX() - p.xo;
             double dz = p.getZ() - p.zo;
             double dm = Math.hypot(p.getDeltaMovement().x, p.getDeltaMovement().z);
-            boolean movingNow = step > 0.005 || Math.hypot(dx, dz) > 0.008 || dm > 0.008 || p.walkAnimation.speed() > 0.015F;
+            boolean movingNow = step > 0.006 || Math.hypot(dx, dz) > 0.008 || dm > 0.012;
             if (movingNow) {
                 LAST_MOVE_MS.put(id, now);
                 MOVING_CACHE.put(id, Boolean.TRUE);
             } else {
                 Long last = LAST_MOVE_MS.get(id);
-                MOVING_CACHE.put(id, last != null && (now - last) < 280L);
+                MOVING_CACHE.put(id, last != null && (now - last) < 180L);
             }
         }
     }
@@ -1415,7 +1428,7 @@ public final class ReviveClient {
         if (p == null) return false;
         Boolean cached = MOVING_CACHE.get(p.getUUID());
         if (cached != null) return cached;
-        return p.walkAnimation.speed() > 0.015F || Math.hypot(p.getX() - p.xo, p.getZ() - p.zo) > 0.008;
+        return Math.hypot(p.getX() - p.xo, p.getZ() - p.zo) > 0.008;
     }
 
     public static boolean isPlayerCarried(Player player) {
@@ -1426,27 +1439,22 @@ public final class ReviveClient {
     public static CarryAnimState getCarryAnimState(Player player) {
         if (player == null || DOWNED_LIST.isEmpty()) return CarryAnimState.NONE;
         String uid = player.getUUID().toString();
+        Minecraft mc = Minecraft.getInstance();
+        Player local = mc.player;
         for (DownedView v : DOWNED_LIST) {
             if (v.holdMode() != MODE_CARRY) continue;
             if (uid.equals(v.draggerUuid())) {
-                return (v.carrierMoving() || isPlayerMoving(player))
-                        ? CarryAnimState.CARRIER_WALK
-                        : CarryAnimState.CARRIER_IDLE;
+                boolean moving = (local != null && player == local) ? isPlayerMoving(player) : v.carrierMoving();
+                return moving ? CarryAnimState.CARRIER_WALK : CarryAnimState.CARRIER_IDLE;
             }
             if (uid.equals(v.uuid())) {
-                Minecraft mc = Minecraft.getInstance();
-                Player carrier = null;
-                if (mc.level != null && !v.draggerUuid().isEmpty()) {
-                    for (Player p : mc.level.players()) {
-                        if (v.draggerUuid().equals(p.getUUID().toString())) {
-                            carrier = p;
-                            break;
-                        }
-                    }
+                boolean moving;
+                if (local != null && v.draggerUuid().equals(local.getUUID().toString())) {
+                    moving = isPlayerMoving(local);
+                } else {
+                    moving = v.carrierMoving();
                 }
-                return (v.carrierMoving() || isPlayerMoving(carrier))
-                        ? CarryAnimState.CARRIED_WALK
-                        : CarryAnimState.CARRIED_IDLE;
+                return moving ? CarryAnimState.CARRIED_WALK : CarryAnimState.CARRIED_IDLE;
             }
         }
         return CarryAnimState.NONE;
@@ -1764,38 +1772,63 @@ public final class ReviveClient {
         }
     }
 
+    private static void anchorCarriedPlayers(Minecraft mc, LocalPlayer me) {
+        if (mc.level == null || DOWNED_LIST.isEmpty()) return;
+        String myId = me.getUUID().toString();
+        for (DownedView v : DOWNED_LIST) {
+            if (v.holdMode() != MODE_CARRY) continue;
+            if (myId.equals(v.uuid())) {
+                double px = v.dragX();
+                double py = v.dragY();
+                double pz = v.dragZ();
+                for (Player p : mc.level.players()) {
+                    if (p.getUUID().toString().equals(v.draggerUuid())) {
+                        me.xo = p.xo;
+                        me.yo = p.yo;
+                        me.zo = p.zo;
+                        px = p.getX();
+                        py = p.getY();
+                        pz = p.getZ();
+                        me.yBodyRotO = p.yBodyRotO;
+                        me.yBodyRot = p.yBodyRot;
+                        break;
+                    }
+                }
+                me.setPos(px, py, pz);
+                me.setDeltaMovement(0.0, 0.0, 0.0);
+                me.resetFallDistance();
+                continue;
+            }
+            Player targetRp = null;
+            Player draggerRp = null;
+            for (Player p : mc.level.players()) {
+                String pid = p.getUUID().toString();
+                if (pid.equals(v.uuid())) targetRp = p;
+                else if (pid.equals(v.draggerUuid())) draggerRp = p;
+            }
+            if (targetRp != null) {
+                if (draggerRp != null) {
+                    targetRp.xo = draggerRp.xo;
+                    targetRp.yo = draggerRp.yo;
+                    targetRp.zo = draggerRp.zo;
+                    targetRp.setPos(draggerRp.getX(), draggerRp.getY(), draggerRp.getZ());
+                    targetRp.yBodyRotO = draggerRp.yBodyRotO;
+                    targetRp.yBodyRot = draggerRp.yBodyRot;
+                } else {
+                    targetRp.setPos(v.dragX(), v.dragY(), v.dragZ());
+                }
+                targetRp.setDeltaMovement(0.0, 0.0, 0.0);
+                targetRp.resetFallDistance();
+            }
+        }
+    }
+
     private static void onClientTickPre(ClientTickEvent.Pre event) {
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer me = mc.player;
         if (me == null || mc.getConnection() == null) return;
 
-        // Keep remotely carried players anchored identically to their carrier's feet & body yaw
-        if (mc.level != null && !DOWNED_LIST.isEmpty()) {
-            String myId = me.getUUID().toString();
-            for (DownedView v : DOWNED_LIST) {
-                if (myId.equals(v.uuid()) || v.holdMode() != MODE_CARRY) continue;
-                Player targetRp = null;
-                Player draggerRp = null;
-                for (Player p : mc.level.players()) {
-                    String pid = p.getUUID().toString();
-                    if (pid.equals(v.uuid())) targetRp = p;
-                    else if (pid.equals(v.draggerUuid())) draggerRp = p;
-                }
-                if (targetRp != null) {
-                    if (draggerRp != null) {
-                        targetRp.xo = draggerRp.xo;
-                        targetRp.yo = draggerRp.yo;
-                        targetRp.zo = draggerRp.zo;
-                        targetRp.setPos(draggerRp.getX(), draggerRp.getY(), draggerRp.getZ());
-                        targetRp.yBodyRotO = draggerRp.yBodyRotO;
-                        targetRp.yBodyRot = draggerRp.yBodyRot;
-                    } else {
-                        targetRp.setPos(v.dragX(), v.dragY(), v.dragZ());
-                    }
-                    targetRp.setDeltaMovement(0.0, 0.0, 0.0);
-                }
-            }
-        }
+        anchorCarriedPlayers(mc, me);
 
         DownedView self = findSelf(me);
         if (self != null) {
@@ -1825,27 +1858,6 @@ public final class ReviveClient {
                 wasSelfCarried = true;
                 me.setNoGravity(true);
                 me.noPhysics = true;
-                double px = self.dragX();
-                double py = self.dragY();
-                double pz = self.dragZ();
-                if (mc.level != null) {
-                    for (Player p : mc.level.players()) {
-                        if (p.getUUID().toString().equals(self.draggerUuid())) {
-                            me.xo = p.xo;
-                            me.yo = p.yo;
-                            me.zo = p.zo;
-                            px = p.getX();
-                            py = p.getY();
-                            pz = p.getZ();
-                            me.yBodyRotO = p.yBodyRotO;
-                            me.yBodyRot = p.yBodyRot;
-                            break;
-                        }
-                    }
-                }
-                me.setPos(px, py, pz);
-                me.setDeltaMovement(0.0, 0.0, 0.0);
-                me.resetFallDistance();
             } else {
                 if (wasSelfCarried) {
                     wasSelfCarried = false;
@@ -1881,16 +1893,28 @@ public final class ReviveClient {
         boolean dragPressed = false;
         boolean carryPressed = false;
         boolean throwPressed = false;
+        float throwPower = 0.0F;
         boolean activeWindow = mc.isWindowActive() && mc.gui.screen() == null;
 
         if (activeWindow && held != null && held.holdMode() == MODE_DRAG) {
             while (mc.options.keyJump.consumeClick()) {}
         }
-        if (activeWindow && held != null && held.holdMode() == MODE_CARRY) {
-            if (mc.options.keyJump.consumeClick()) {
-                while (mc.options.keyJump.consumeClick()) {}
+        if (held != null && held.holdMode() == MODE_CARRY) {
+            while (mc.options.keyJump.consumeClick()) {}
+            boolean spaceDown = activeWindow && mc.options.keyJump.isDown();
+            if (spaceDown) {
+                throwCharging = true;
+                throwChargeTicks = Math.min(24, throwChargeTicks + 1);
+            } else if (throwCharging) {
                 throwPressed = true;
+                // First tap / <= 2 ticks counts as 0% (clean drop in front), charging up to 24 ticks reaches 100%
+                throwPower = (throwChargeTicks <= 2) ? 0.0F : Math.min(1.0F, (throwChargeTicks - 2) / 22.0F);
+                throwCharging = false;
+                throwChargeTicks = 0;
             }
+        } else {
+            throwCharging = false;
+            throwChargeTicks = 0;
         }
         DownedView nearby = (held != null) ? held : findNearestDowned(me, 4.0);
         if (activeWindow && nearby != null) {
@@ -1906,7 +1930,7 @@ public final class ReviveClient {
 
         if (dragPressed || carryPressed || throwPressed) {
             try {
-                ClientPacketDistributor.sendToServer(new ReviveHoldPayload(dragPressed, carryPressed, throwPressed, false));
+                ClientPacketDistributor.sendToServer(new ReviveHoldPayload(dragPressed, carryPressed, throwPressed, throwPower, false));
             } catch (Throwable ignored) {}
         }
     }
@@ -1915,6 +1939,7 @@ public final class ReviveClient {
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer me = mc.player;
         if (me == null || mc.getConnection() == null) return;
+        anchorCarriedPlayers(mc, me);
         samplePlayerMovementTick(mc);
 
         DownedView self = findSelf(me);
@@ -1970,7 +1995,7 @@ public final class ReviveClient {
         if (giveUpDown != lastGiveUpHeld) {
             lastGiveUpHeld = giveUpDown;
             try {
-                ClientPacketDistributor.sendToServer(new ReviveHoldPayload(false, false, false, giveUpDown));
+                ClientPacketDistributor.sendToServer(new ReviveHoldPayload(false, false, false, 0.0F, giveUpDown));
             } catch (Throwable ignored) {}
         }
     }
@@ -1997,6 +2022,10 @@ public final class ReviveClient {
                 ci.keyPresses = new Input(k.forward(), k.backward(), k.left(), k.right(), false, true, false);
                 me.setSprinting(false);
             } else if (held.holdMode() == MODE_CARRY) {
+                // Suppress jump while carrying so holding [Space] charges the throw smoothly
+                ClientInput ci = event.getInput();
+                Input k = ci.keyPresses;
+                ci.keyPresses = new Input(k.forward(), k.backward(), k.left(), k.right(), false, false, false);
                 me.setSprinting(false);
             }
         }
@@ -2266,16 +2295,32 @@ public final class ReviveClient {
 
             double bleedRatio = Math.max(0.0, Math.min(1.0, heldTarget.bleedTicks() / (double) heldTarget.maxBleedTicks()));
             hudSmoothRatio += (bleedRatio - hudSmoothRatio) * smoothAlpha;
+            double chargeTarget = (isCarry && throwCharging)
+                    ? (throwChargeTicks <= 2 ? 0.0 : Math.min(1.0, (throwChargeTicks - 2) / 22.0))
+                    : 0.0;
+            hudSmoothThrowCharge += (chargeTarget - hudSmoothThrowCharge) * smoothAlpha;
+
             float barW = bw - 20.0F;
             fillSmoothRoundedRect(g, bx + 10.0F, by + 20.5F, barW, 3.2F, 1.6F, NEST_TRACK);
-            float fillW = (float) (barW * Math.max(0.0, Math.min(1.0, hudSmoothRatio)));
-            if (fillW > 2.0F) {
-                fillSmoothRoundedRect(g, bx + 10.0F, by + 20.5F, fillW, 3.2F, 1.6F, heldTarget.bleedTicks() <= 200 ? NEST_EMBER : NEST_GOLD);
+            if (isCarry && (throwCharging || hudSmoothThrowCharge > 0.02)) {
+                float cFillW = (float) (barW * Math.max(0.0, Math.min(1.0, hudSmoothThrowCharge)));
+                int cCol = chargeTarget >= 0.75 ? NEST_EMBER : NEST_GOLD_BRIGHT;
+                if (cFillW > 2.0F) {
+                    fillSmoothRoundedRect(g, bx + 10.0F, by + 20.5F, cFillW, 3.2F, 1.6F, cCol);
+                }
+                int cp = (int) Math.round(chargeTarget * 100.0);
+                String cTxt = (cp == 0) ? "RELEASE TO DROP (0%)" : ("THROW CHARGE · " + cp + "%");
+                float cw = mc.font.width(cTxt) * 0.80F;
+                drawScaledText(g, mc.font, cTxt, bx + (bw - cw) * 0.5F, by + 27.5F, 0.80F, cCol, true);
+            } else {
+                float fillW = (float) (barW * Math.max(0.0, Math.min(1.0, hudSmoothRatio)));
+                if (fillW > 2.0F) {
+                    fillSmoothRoundedRect(g, bx + 10.0F, by + 20.5F, fillW, 3.2F, 1.6F, heldTarget.bleedTicks() <= 200 ? NEST_EMBER : NEST_GOLD);
+                }
+                String hint = isCarry ? "[Hold Space] Throw (0-100%)  ·  [Shift+F] Drop" : "[F] Release  ·  [Shift+F] Carry on Back";
+                float hw = mc.font.width(hint) * 0.76F;
+                drawScaledText(g, mc.font, hint, bx + (bw - hw) * 0.5F, by + 27.5F, 0.76F, NEST_MUTED, false);
             }
-
-            String hint = isCarry ? "[Space] Throw  ·  [Shift+F] Put Down" : "[F] Release  ·  [Shift+F] Carry on Back";
-            float hw = mc.font.width(hint) * 0.78F;
-            drawScaledText(g, mc.font, hint, bx + (bw - hw) * 0.5F, by + 27.5F, 0.78F, NEST_MUTED, false);
         } else {
             DownedView near = findNearestDowned(me, 3.6);
             if (near != null) {
@@ -2487,6 +2532,15 @@ public final class ReviveAnimBridge {
                 addModifierLast(fade);
             }
         }
+
+        void forceReset() {
+            removeAllModifiers();
+            stop();
+            this.triggeredAnimation = null;
+            this.currentRawAnimation = null;
+            this.currentAnimation = null;
+            this.needsAnimationReload = true;
+        }
     }
 
     private ReviveAnimBridge() {}
@@ -2506,7 +2560,9 @@ public final class ReviveAnimBridge {
         synchronized (CONTROLLERS) {
             for (Map.Entry<PlayerAnimationController, ReviveClient.CarryAnimState> e : CONTROLLERS.entrySet()) {
                 PlayerAnimationController ctrl = e.getKey();
-                if (ctrl != null && ctrl.getAnimationState() != State.STOPPED) {
+                if (ctrl instanceof NestCarryController ncc) {
+                    ncc.forceReset();
+                } else if (ctrl != null && ctrl.getAnimationState() != State.STOPPED) {
                     ctrl.removeAllModifiers();
                     ctrl.stop();
                 }
@@ -2524,8 +2580,12 @@ public final class ReviveAnimBridge {
                 if (!(av instanceof Player player)) continue;
                 ReviveClient.CarryAnimState desired = ReviveClient.getCarryAnimState(player);
                 if (desired == ReviveClient.CarryAnimState.NONE && ctrl.getAnimationState() != State.STOPPED) {
-                    ctrl.removeAllModifiers();
-                    ctrl.stop();
+                    if (ctrl instanceof NestCarryController ncc) {
+                        ncc.forceReset();
+                    } else {
+                        ctrl.removeAllModifiers();
+                        ctrl.stop();
+                    }
                     e.setValue(ReviveClient.CarryAnimState.NONE);
                 }
             }
@@ -2550,12 +2610,14 @@ public final class ReviveAnimBridge {
         if (!(controller instanceof PlayerAnimationController pac)) return PlayState.STOP;
         Avatar av = pac.getAvatar();
         if (!(av instanceof Player player)) {
+            if (pac instanceof NestCarryController ncc) ncc.forceReset();
             CONTROLLERS.put(pac, ReviveClient.CarryAnimState.NONE);
             return PlayState.STOP;
         }
         ReviveClient.CarryAnimState desired = ReviveClient.getCarryAnimState(player);
         Identifier targetId = idFor(desired);
         if (targetId == null) {
+            if (pac instanceof NestCarryController ncc) ncc.forceReset();
             CONTROLLERS.put(pac, ReviveClient.CarryAnimState.NONE);
             return PlayState.STOP;
         }
@@ -2566,9 +2628,14 @@ public final class ReviveAnimBridge {
         }
 
         ReviveClient.CarryAnimState prev = CONTROLLERS.getOrDefault(pac, ReviveClient.CarryAnimState.NONE);
-        if (pac.getAnimationState() == State.RUNNING && prev != ReviveClient.CarryAnimState.NONE && prev != desired
-                && pac instanceof NestCarryController ncc) {
-            ncc.startSmoothFade(6);
+        if (pac instanceof NestCarryController ncc) {
+            if (pac.getAnimationState() != State.RUNNING) {
+                // Ensure stopped controllers never skip restarting on repeat pickups
+                ncc.needsAnimationReload = true;
+                ncc.currentRawAnimation = null;
+            } else if (prev != ReviveClient.CarryAnimState.NONE && prev != desired) {
+                ncc.startSmoothFade(6);
+            }
         }
 
         CONTROLLERS.put(pac, desired);
