@@ -1239,6 +1239,9 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.player.Input;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
@@ -1251,6 +1254,7 @@ import net.neoforged.neoforge.client.event.ViewportEvent;
 import net.neoforged.neoforge.client.network.ClientPacketDistributor;
 import net.neoforged.neoforge.common.NeoForge;
 import org.joml.Vector3f;
+import org.joml.Vector3fc;
 
 public final class ReviveClient {
     public static final int MODE_NONE = 0;
@@ -1299,6 +1303,7 @@ public final class ReviveClient {
     private static volatile boolean dragLockActive = false;
     private static volatile float dragLockYaw = 0.0F;
     private static volatile float dragLockPitch = 0.0F;
+    private static volatile boolean carryCamInit = false;
     private static final Set<Integer> FLIPPED_RENDER_IDS = ConcurrentHashMap.newKeySet();
     private static volatile Method cameraSetPosMethod;
     private static volatile boolean palBridgeLoaded = false;
@@ -1334,6 +1339,7 @@ public final class ReviveClient {
         localGiveUpTicks = 0;
         lastThrowSeq = -1;
         dragLockActive = false;
+        carryCamInit = false;
         FLIPPED_RENDER_IDS.clear();
         if (palBridgeLoaded) {
             try {
@@ -1491,15 +1497,59 @@ public final class ReviveClient {
         }
     }
 
+    private static void applyCarryCameraLock(LocalPlayer me, Player carrier) {
+        Minecraft mc = Minecraft.getInstance();
+        if (me == null || carrier == null) {
+            carryCamInit = false;
+            return;
+        }
+        float backYaw = Mth.wrapDegrees(carrier.yBodyRot + 180.0F);
+        if (!carryCamInit) {
+            carryCamInit = true;
+            me.setYRot(backYaw);
+            me.yRotO = backYaw;
+            me.yHeadRot = backYaw;
+            me.yHeadRotO = backYaw;
+            me.setXRot(52.0F);
+            me.xRotO = 52.0F;
+            return;
+        }
+        // Only restrict shoulder/ground cone in First Person so F5 / V 3D camera can orbit freely
+        if (!mc.options.getCameraType().isFirstPerson()) {
+            return;
+        }
+        float yawDiff = Mth.wrapDegrees(me.getYRot() - backYaw);
+        if (yawDiff > 68.0F || yawDiff < -68.0F) {
+            float clampedYaw = backYaw + Mth.clamp(yawDiff, -68.0F, 68.0F);
+            me.setYRot(clampedYaw);
+            me.yRotO = clampedYaw;
+            me.yHeadRot = clampedYaw;
+            me.yHeadRotO = clampedYaw;
+        }
+        float pitch = me.getXRot();
+        if (pitch < 6.0F || pitch > 82.0F) {
+            float clampedPitch = Mth.clamp(pitch, 6.0F, 82.0F);
+            me.setXRot(clampedPitch);
+            me.xRotO = clampedPitch;
+        }
+    }
+
     private static void onRenderFramePre(RenderFrameEvent.Pre event) {
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer me = mc.player;
         if (me == null) return;
         DownedView self = findSelf(me);
         if (self == null) {
+            carryCamInit = false;
             applyDragCameraLock(me, findHeldTarget(me));
         } else {
             dragLockActive = false;
+            Player carrier = findActiveCarrier(me);
+            if (carrier != null) {
+                applyCarryCameraLock(me, carrier);
+            } else {
+                carryCamInit = false;
+            }
         }
     }
 
@@ -1545,23 +1595,50 @@ public final class ReviveClient {
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer me = mc.player;
         if (me == null) return;
-        Camera cam = event.getCamera();
-        if (cam.isDetached()) return;
         Player dragger = findActiveCarrier(me);
         if (dragger == null) return;
 
+        Camera cam = event.getCamera();
         float pt = event.getPartialTick();
         Vec3 draggerPos = dragger.getPosition(pt);
+
+        if (cam.isDetached()) {
+            // Center F5 and Punchy 3D camera (V) directly on the carried player on carrier's shoulders
+            Vec3 pivot = new Vec3(draggerPos.x, draggerPos.y + 1.55, draggerPos.z);
+            Vector3fc fwd = cam.forwardVector();
+            double dist = 3.1;
+            Vec3 target = pivot.add(-fwd.x() * dist, -fwd.y() * dist, -fwd.z() * dist);
+            if (mc.level != null) {
+                BlockHitResult hit = mc.level.clip(new ClipContext(pivot, target, ClipContext.Block.VISUAL, ClipContext.Fluid.NONE, me));
+                if (hit.getType() != HitResult.Type.MISS) {
+                    Vec3 hp = hit.getLocation();
+                    double hd = pivot.distanceTo(hp);
+                    if (hd > 0.35) {
+                        double s = (hd - 0.15) / hd;
+                        target = new Vec3(
+                                pivot.x + (hp.x - pivot.x) * s,
+                                pivot.y + (hp.y - pivot.y) * s,
+                                pivot.z + (hp.z - pivot.z) * s
+                        );
+                    } else {
+                        target = hp;
+                    }
+                }
+            }
+            setCameraPosSafe(cam, target.x, target.y, target.z);
+            return;
+        }
+
         double rad = Math.toRadians(Mth.lerp(pt, dragger.yBodyRotO, dragger.yBodyRot));
         double backX = Math.sin(rad);
         double backZ = -Math.cos(rad);
         double rightX = -Math.cos(rad);
         double rightZ = -Math.sin(rad);
 
-        // Runs after Camera.alignWithEntity: rests victim POV behind carrier's shoulder
-        double px = draggerPos.x + backX * 0.44 + rightX * 0.36;
-        double py = draggerPos.y + 1.55;
-        double pz = draggerPos.z + backZ * 0.44 + rightZ * 0.36;
+        // Runs after Camera.alignWithEntity: rests victim first-person POV behind carrier's shoulder
+        double px = draggerPos.x + backX * 0.48 + rightX * 0.34;
+        double py = draggerPos.y + 1.48;
+        double pz = draggerPos.z + backZ * 0.48 + rightZ * 0.34;
         setCameraPosSafe(cam, px, py, pz);
     }
 
@@ -1572,12 +1649,19 @@ public final class ReviveClient {
         Entity ent = mc.level.getEntity(entityId);
         if (ent == null) return;
         String uid = ent.getUUID().toString();
+        String myId = mc.player != null ? mc.player.getUUID().toString() : "";
         for (DownedView v : DOWNED_LIST) {
             if (v.holdMode() == MODE_CARRY && uid.equals(v.draggerUuid())) {
                 event.getRenderState().isCrouching = false;
                 return;
             }
             if (!uid.equals(v.uuid())) continue;
+            if (v.holdMode() == MODE_CARRY && !myId.isEmpty() && myId.equals(v.draggerUuid()) && !myId.equals(uid)
+                    && mc.options.getCameraType().isFirstPerson()) {
+                // Hide carried player's model in carrier's own first-person view so hands/feet never block vision
+                event.setCanceled(true);
+                return;
+            }
             if (v.holdMode() == MODE_DRAG) {
                 PoseStack ps = event.getPoseStack();
                 ps.pushPose();
@@ -2318,7 +2402,12 @@ def build_pal_animations():
                 rx_pos, ry_pos, rz_pos = _sample_vec3_map(pos_map, t)
                 rx, ry, rz = _sample_vec3_map(rot_map, t)
                 dx, dy, dz = _rot_zyx_y12(rx, ry, rz)
-                new_pos[ts] = [round(rx_pos - dx, 4), round(ry_pos - 12.0 + dy, 4), round(rz_pos + dz, 4)]
+                # Shift +3.5 X (center across shoulders), +1.5 Y (sit cleanly atop shoulders), +4.5 Z (behind carrier head/chin)
+                new_pos[ts] = [
+                    round(rx_pos - dx + 3.5, 4),
+                    round(ry_pos - 12.0 + dy + 1.5, 4),
+                    round(rz_pos + dz + 4.5, 4),
+                ]
                 new_rot[ts] = [round(rx, 4), round(ry, 4), round(rz, 4)]
             bones["body"] = {"rotation": new_rot, "position": new_pos}
     out["assets/nest_revive/player_animations/being_carried.animation.json"] = json.dumps(bc, indent=2)
