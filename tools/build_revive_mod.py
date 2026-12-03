@@ -1,4 +1,6 @@
 import glob
+import json
+import math
 import os
 import shutil
 import subprocess
@@ -45,6 +47,13 @@ type = "required"
 versionRange = "[26.3]"
 ordering = "NONE"
 side = "BOTH"
+
+[[dependencies.nest_revive]]
+modId = "player_animation_library"
+type = "optional"
+versionRange = "[1.2.0,)"
+ordering = "AFTER"
+side = "CLIENT"
 
 [[accessTransformers]]
 file="META-INF/accesstransformer.cfg"
@@ -472,7 +481,17 @@ public final class ReviveServerManager {
         UUID id = sp.getUUID();
         if (BYPASS_DEATH.contains(id)) return;
         DownedEntry entry = DOWNED.get(id);
-        if (entry == null) return;
+        if (entry == null) {
+            DownedEntry held = findHeldBy(id);
+            if (held != null && held.holdMode == MODE_CARRY && event.getAmount() > 0.0F && !event.isCanceled()) {
+                MinecraftServer srv = sp.level().getServer();
+                if (srv != null) {
+                    dropCarriedPlayer(srv, sp, held, false);
+                    syncAllClients(srv);
+                }
+            }
+            return;
+        }
 
         if (event.getSource().is(DamageTypes.GENERIC_KILL)) return;
 
@@ -608,6 +627,43 @@ public final class ReviveServerManager {
         return best;
     }
 
+    private static void dropCarriedPlayer(MinecraftServer srv, ServerPlayer carrier, DownedEntry held, boolean inFront) {
+        if (srv == null || carrier == null || held == null) return;
+        ServerPlayer victim = srv.getPlayerList().getPlayer(held.playerId);
+        Vec3 look = carrier.getLookAngle();
+        double lx = look.x, lz = look.z;
+        double ll = Math.hypot(lx, lz);
+        if (ll < 1e-4) { lx = 0.0; lz = 1.0; } else { lx /= ll; lz /= ll; }
+        held.draggerId = null;
+        held.draggerName = "";
+        held.holdMode = MODE_NONE;
+        setNoStepUp(carrier, false);
+        setCarrySlow(carrier, false);
+        carrier.setForcedPose(null);
+        carrier.removeEffect(MobEffects.SLOWNESS);
+        if (victim != null) {
+            setCarryTeam(srv, victim, held, false);
+            victim.noPhysics = false;
+            victim.setNoGravity(false);
+            double dropX = carrier.getX();
+            double dropZ = carrier.getZ();
+            if (inFront) {
+                double candX = carrier.getX() + lx * 1.0;
+                double candZ = carrier.getZ() + lz * 1.0;
+                BlockPos bp = BlockPos.containing(candX, carrier.getY() + 0.1, candZ);
+                if (!carrier.level().getBlockState(bp).isSolid()) {
+                    dropX = candX;
+                    dropZ = candZ;
+                }
+            }
+            victim.setPos(dropX, carrier.getY(), dropZ);
+            victim.setDeltaMovement(Vec3.ZERO);
+            victim.resetFallDistance();
+            victim.connection.resetPosition();
+        }
+        carrier.level().playSound(null, carrier.getX(), carrier.getY(), carrier.getZ(), SoundEvents.ARMOR_EQUIP_LEATHER.value(), SoundSource.PLAYERS, 0.8F, 0.85F);
+    }
+
     public static void handleClientInput(ServerPlayer sp, boolean dragPressed, boolean carryPressed, boolean throwPressed, boolean giveUpHeld) {
         UUID actorId = sp.getUUID();
         if (giveUpHeld) GIVEUP_HOLDING.add(actorId);
@@ -623,36 +679,7 @@ public final class ReviveServerManager {
 
         if (carryPressed) {
             if (held != null && held.holdMode == MODE_CARRY) {
-                // Put downed player gently on the ground in front of carrier
-                ServerPlayer victim = srv.getPlayerList().getPlayer(held.playerId);
-                Vec3 look = sp.getLookAngle();
-                double lx = look.x, lz = look.z;
-                double ll = Math.hypot(lx, lz);
-                if (ll < 1e-4) { lx = 0.0; lz = 1.0; } else { lx /= ll; lz /= ll; }
-                held.draggerId = null;
-                held.draggerName = "";
-                held.holdMode = MODE_NONE;
-                setNoStepUp(sp, false);
-                setCarrySlow(sp, false);
-                sp.setForcedPose(null);
-                sp.removeEffect(MobEffects.SLOWNESS);
-                if (victim != null) {
-                    setCarryTeam(srv, victim, held, false);
-                    victim.noPhysics = false;
-                    victim.setNoGravity(false);
-                    double dropX = sp.getX() + lx * 1.0;
-                    double dropZ = sp.getZ() + lz * 1.0;
-                    BlockPos bp = BlockPos.containing(dropX, sp.getY() + 0.1, dropZ);
-                    if (!sp.level().getBlockState(bp).isSolid()) {
-                        victim.setPos(dropX, sp.getY(), dropZ);
-                    } else {
-                        victim.setPos(sp.getX(), sp.getY(), sp.getZ());
-                    }
-                    victim.setDeltaMovement(Vec3.ZERO);
-                    victim.resetFallDistance();
-                    victim.connection.resetPosition();
-                }
-                sp.level().playSound(null, sp.getX(), sp.getY(), sp.getZ(), SoundEvents.ARMOR_EQUIP_LEATHER.value(), SoundSource.PLAYERS, 0.8F, 0.85F);
+                dropCarriedPlayer(srv, sp, held, true);
                 changed = true;
             } else {
                 DownedEntry targetEntry = held != null ? held : findNearestDowned(sp, cfgReviveRange + 0.8);
@@ -663,21 +690,17 @@ public final class ReviveServerManager {
                     targetEntry.holdMode = MODE_CARRY;
                     targetEntry.reviveTicks = 0;
                     targetEntry.activeReviverName = "";
-                    setNoStepUp(sp, false); // Carrier can climb blocks and look around while crouched
-                    setCarrySlow(sp, false);
+                    setNoStepUp(sp, false); // Carrier can climb blocks and look around smoothly
+                    setCarrySlow(sp, true);
                     sp.removeEffect(MobEffects.SLOWNESS);
                     sp.setSprinting(false);
-                    sp.setForcedPose(Pose.CROUCHING);
+                    sp.setForcedPose(null);
                     ServerPlayer victim = srv.getPlayerList().getPlayer(targetEntry.playerId);
                     if (victim != null) {
                         setCarryTeam(srv, victim, targetEntry, true);
-                        Vec3 look = sp.getLookAngle();
-                        double lx = look.x, lz = look.z;
-                        double ll = Math.hypot(lx, lz);
-                        if (ll < 1e-4) { lx = 0.0; lz = 1.0; } else { lx /= ll; lz /= ll; }
-                        double sx = sp.getX() - lx * 0.42;
-                        double sy = sp.getY() + 0.50;
-                        double sz = sp.getZ() - lz * 0.42;
+                        double sx = sp.getX();
+                        double sy = sp.getY();
+                        double sz = sp.getZ();
                         targetEntry.dragX = sx;
                         targetEntry.dragY = sy;
                         targetEntry.dragZ = sz;
@@ -971,20 +994,16 @@ public final class ReviveServerManager {
                     victim.setNoGravity(false);
                     dirty = true;
                 } else if (entry.holdMode == MODE_CARRY) {
-                    // Crouched piggyback carry: zero Slowness potion, carrier crouches cleanly with CollisionRule.NEVER
+                    // Shoulder fireman carry: carry slow attribute + zero forced crouch so carrier legs sit flush
                     setCarryTeam(srv, victim, entry, true);
                     setNoStepUp(dragger, false);
-                    setCarrySlow(dragger, false);
+                    setCarrySlow(dragger, true);
                     dragger.removeEffect(MobEffects.SLOWNESS);
                     dragger.setSprinting(false);
-                    dragger.setForcedPose(Pose.CROUCHING);
-                    Vec3 look = dragger.getLookAngle();
-                    double lx = look.x, lz = look.z;
-                    double ll = Math.hypot(lx, lz);
-                    if (ll < 1e-4) { lx = 0.0; lz = 1.0; } else { lx /= ll; lz /= ll; }
-                    double sx = dragger.getX() - lx * 0.42;
-                    double sy = dragger.getY() + 0.50;
-                    double sz = dragger.getZ() - lz * 0.42;
+                    dragger.setForcedPose(null);
+                    double sx = dragger.getX();
+                    double sy = dragger.getY();
+                    double sz = dragger.getZ();
                     entry.dragX = sx;
                     entry.dragY = sy;
                     entry.dragZ = sz;
@@ -1262,6 +1281,14 @@ public final class ReviveClient {
             double throwVz
     ) {}
 
+    public enum CarryAnimState {
+        NONE,
+        CARRIER_IDLE,
+        CARRIER_WALK,
+        CARRIED_IDLE,
+        CARRIED_WALK
+    }
+
     private static volatile List<DownedView> DOWNED_LIST = List.of();
     private static volatile boolean wasSelfDowned = false;
     private static volatile boolean wasSelfCarried = false;
@@ -1274,11 +1301,18 @@ public final class ReviveClient {
     private static volatile float dragLockPitch = 0.0F;
     private static final Set<Integer> FLIPPED_RENDER_IDS = ConcurrentHashMap.newKeySet();
     private static volatile Method cameraSetPosMethod;
+    private static volatile boolean palBridgeLoaded = false;
 
     private ReviveClient() {}
 
     public static void init() {
         SyncDownedPayload.setClientHandler(ReviveClient::onSync);
+        try {
+            if (net.neoforged.fml.ModList.get().isLoaded("player_animation_library")) {
+                ReviveAnimBridge.init();
+                palBridgeLoaded = true;
+            }
+        } catch (Throwable ignored) {}
         NeoForge.EVENT_BUS.addListener(ReviveClient::onRenderFramePre);
         NeoForge.EVENT_BUS.addListener(ReviveClient::onComputeCameraAngles);
         NeoForge.EVENT_BUS.addListener(ReviveClient::onComputeFov);
@@ -1301,6 +1335,44 @@ public final class ReviveClient {
         lastThrowSeq = -1;
         dragLockActive = false;
         FLIPPED_RENDER_IDS.clear();
+        if (palBridgeLoaded) {
+            try {
+                ReviveAnimBridge.clearAll();
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    private static boolean isPlayerMoving(Player p) {
+        if (p == null) return false;
+        double dx = p.getX() - p.xo;
+        double dz = p.getZ() - p.zo;
+        double dm = Math.hypot(p.getDeltaMovement().x, p.getDeltaMovement().z);
+        return p.walkAnimation.speed() > 0.04F || Math.hypot(dx, dz) > 0.015 || dm > 0.015;
+    }
+
+    public static CarryAnimState getCarryAnimState(Player player) {
+        if (player == null || DOWNED_LIST.isEmpty()) return CarryAnimState.NONE;
+        String uid = player.getUUID().toString();
+        for (DownedView v : DOWNED_LIST) {
+            if (v.holdMode() != MODE_CARRY) continue;
+            if (uid.equals(v.draggerUuid())) {
+                return isPlayerMoving(player) ? CarryAnimState.CARRIER_WALK : CarryAnimState.CARRIER_IDLE;
+            }
+            if (uid.equals(v.uuid())) {
+                Minecraft mc = Minecraft.getInstance();
+                Player carrier = null;
+                if (mc.level != null && !v.draggerUuid().isEmpty()) {
+                    for (Player p : mc.level.players()) {
+                        if (v.draggerUuid().equals(p.getUUID().toString())) {
+                            carrier = p;
+                            break;
+                        }
+                    }
+                }
+                return isPlayerMoving(carrier) ? CarryAnimState.CARRIED_WALK : CarryAnimState.CARRIED_IDLE;
+            }
+        }
+        return CarryAnimState.NONE;
     }
 
     private static void onSync(String encoded) {
@@ -1486,9 +1558,9 @@ public final class ReviveClient {
         double rightX = -Math.cos(rad);
         double rightZ = -Math.sin(rad);
 
-        // Runs after Camera.alignWithEntity: rests victim POV behind carrier's crouched head & right shoulder
+        // Runs after Camera.alignWithEntity: rests victim POV behind carrier's shoulder
         double px = draggerPos.x + backX * 0.44 + rightX * 0.36;
-        double py = draggerPos.y + 1.28;
+        double py = draggerPos.y + 1.55;
         double pz = draggerPos.z + backZ * 0.44 + rightZ * 0.36;
         setCameraPosSafe(cam, px, py, pz);
     }
@@ -1501,6 +1573,10 @@ public final class ReviveClient {
         if (ent == null) return;
         String uid = ent.getUUID().toString();
         for (DownedView v : DOWNED_LIST) {
+            if (v.holdMode() == MODE_CARRY && uid.equals(v.draggerUuid())) {
+                event.getRenderState().isCrouching = false;
+                return;
+            }
             if (!uid.equals(v.uuid())) continue;
             if (v.holdMode() == MODE_DRAG) {
                 PoseStack ps = event.getPoseStack();
@@ -1520,6 +1596,16 @@ public final class ReviveClient {
             } else if (v.holdMode() == MODE_CARRY) {
                 event.getRenderState().swimAmount = 0.0F;
                 event.getRenderState().isVisuallySwimming = false;
+                event.getRenderState().isCrouching = false;
+                for (Player p : mc.level.players()) {
+                    if (v.draggerUuid().equals(p.getUUID().toString())) {
+                        float pt = mc.getDeltaTracker().getGameTimeDeltaPartialTick(true);
+                        event.getRenderState().bodyRot = Mth.lerp(pt, p.yBodyRotO, p.yBodyRot);
+                        event.getRenderState().yRot = 0.0F;
+                        event.getRenderState().xRot = 0.0F;
+                        break;
+                    }
+                }
                 return;
             }
         }
@@ -1546,7 +1632,7 @@ public final class ReviveClient {
         LocalPlayer me = mc.player;
         if (me == null || mc.getConnection() == null) return;
 
-        // Keep remotely carried players cleanly anchored behind their carrier's back
+        // Keep remotely carried players anchored identically to their carrier's feet & body yaw
         if (mc.level != null && !DOWNED_LIST.isEmpty()) {
             String myId = me.getUUID().toString();
             for (DownedView v : DOWNED_LIST) {
@@ -1560,10 +1646,12 @@ public final class ReviveClient {
                 }
                 if (targetRp != null) {
                     if (draggerRp != null) {
-                        double rad = Math.toRadians(draggerRp.yBodyRot);
-                        double bx = Math.sin(rad) * 0.42;
-                        double bz = -Math.cos(rad) * 0.42;
-                        targetRp.setPos(draggerRp.getX() + bx, draggerRp.getY() + 0.50, draggerRp.getZ() + bz);
+                        targetRp.xo = draggerRp.xo;
+                        targetRp.yo = draggerRp.yo;
+                        targetRp.zo = draggerRp.zo;
+                        targetRp.setPos(draggerRp.getX(), draggerRp.getY(), draggerRp.getZ());
+                        targetRp.yBodyRotO = draggerRp.yBodyRotO;
+                        targetRp.yBodyRot = draggerRp.yBodyRot;
                     } else {
                         targetRp.setPos(v.dragX(), v.dragY(), v.dragZ());
                     }
@@ -1599,16 +1687,21 @@ public final class ReviveClient {
             if (self.holdMode() == MODE_CARRY) {
                 wasSelfCarried = true;
                 me.setNoGravity(true);
+                me.noPhysics = true;
                 double px = self.dragX();
                 double py = self.dragY();
                 double pz = self.dragZ();
                 if (mc.level != null) {
                     for (Player p : mc.level.players()) {
                         if (p.getUUID().toString().equals(self.draggerUuid())) {
-                            double rad = Math.toRadians(p.yBodyRot);
-                            px = p.getX() + Math.sin(rad) * 0.42;
-                            py = p.getY() + 0.50;
-                            pz = p.getZ() - Math.cos(rad) * 0.42;
+                            me.xo = p.xo;
+                            me.yo = p.yo;
+                            me.zo = p.zo;
+                            px = p.getX();
+                            py = p.getY();
+                            pz = p.getZ();
+                            me.yBodyRotO = p.yBodyRotO;
+                            me.yBodyRot = p.yBodyRot;
                             break;
                         }
                     }
@@ -1706,14 +1799,25 @@ public final class ReviveClient {
         } else {
             DownedView held = findHeldTarget(me);
             if (held != null) {
-                wasHoldingTarget = true;
-                me.setForcedPose(Pose.CROUCHING);
+                if (held.holdMode() == MODE_DRAG) {
+                    wasHoldingTarget = true;
+                    me.setForcedPose(Pose.CROUCHING);
+                } else if (wasHoldingTarget) {
+                    wasHoldingTarget = false;
+                    me.setForcedPose(null);
+                }
                 me.setSprinting(false);
             } else if (wasHoldingTarget) {
                 wasHoldingTarget = false;
                 me.setForcedPose(null);
             }
             applyDragCameraLock(me, held);
+        }
+
+        if (palBridgeLoaded) {
+            try {
+                ReviveAnimBridge.syncTick();
+            } catch (Throwable ignored) {}
         }
 
         boolean giveUpDown = (self != null && mc.isWindowActive() && mc.gui.screen() == null && mc.options.keyJump.isDown());
@@ -2032,6 +2136,224 @@ public final class ReviveClient {
 }
 """
 
+FILES["com/thenest/revive/client/ReviveAnimBridge.java"] = r"""package com.thenest.revive.client;
+
+import com.thenest.revive.NestReviveMod;
+import com.zigythebird.playeranim.animation.PlayerAnimResources;
+import com.zigythebird.playeranim.animation.PlayerAnimationController;
+import com.zigythebird.playeranim.api.PlayerAnimationFactory;
+import com.zigythebird.playeranimcore.animation.Animation;
+import com.zigythebird.playeranimcore.animation.AnimationController;
+import com.zigythebird.playeranimcore.animation.AnimationData;
+import com.zigythebird.playeranimcore.animation.RawAnimation;
+import com.zigythebird.playeranimcore.animation.layered.modifier.AbstractFadeModifier;
+import com.zigythebird.playeranimcore.api.firstPerson.FirstPersonMode;
+import com.zigythebird.playeranimcore.easing.EasingType;
+import com.zigythebird.playeranimcore.enums.PlayState;
+import com.zigythebird.playeranimcore.enums.State;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Map;
+import java.util.WeakHashMap;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.entity.Avatar;
+import net.minecraft.world.entity.player.Player;
+
+public final class ReviveAnimBridge {
+    private static final Identifier FACTORY_ID = Identifier.fromNamespaceAndPath(NestReviveMod.MODID, "carry_anim");
+    private static final Identifier ANIM_CARRY_IDLE = Identifier.fromNamespaceAndPath(NestReviveMod.MODID, "carrying_idle");
+    private static final Identifier ANIM_CARRY_WALK = Identifier.fromNamespaceAndPath(NestReviveMod.MODID, "carrying_walk");
+    private static final Identifier ANIM_CARRIED_IDLE = Identifier.fromNamespaceAndPath(NestReviveMod.MODID, "being_carried_idle");
+    private static final Identifier ANIM_CARRIED_WALK = Identifier.fromNamespaceAndPath(NestReviveMod.MODID, "being_carried_walk");
+
+    private static final Map<PlayerAnimationController, ReviveClient.CarryAnimState> CONTROLLERS =
+            Collections.synchronizedMap(new WeakHashMap<>());
+    private static final Map<Animation, RawAnimation> RAW_CACHE =
+            Collections.synchronizedMap(new IdentityHashMap<>());
+
+    private static volatile boolean registered = false;
+
+    private ReviveAnimBridge() {}
+
+    public static void init() {
+        if (registered) return;
+        registered = true;
+        PlayerAnimationFactory.ANIMATION_DATA_FACTORY.registerFactory(FACTORY_ID, 5000, avatar -> {
+            PlayerAnimationController ctrl = new PlayerAnimationController(avatar, ReviveAnimBridge::handleState);
+            ctrl.setFirstPersonMode(FirstPersonMode.NONE);
+            CONTROLLERS.put(ctrl, ReviveClient.CarryAnimState.NONE);
+            return ctrl;
+        });
+    }
+
+    public static void clearAll() {
+        synchronized (CONTROLLERS) {
+            for (Map.Entry<PlayerAnimationController, ReviveClient.CarryAnimState> e : CONTROLLERS.entrySet()) {
+                PlayerAnimationController ctrl = e.getKey();
+                if (ctrl != null && ctrl.getAnimationState() != State.STOPPED) {
+                    ctrl.removeAllModifiers();
+                    ctrl.stop();
+                }
+                e.setValue(ReviveClient.CarryAnimState.NONE);
+            }
+        }
+    }
+
+    public static void syncTick() {
+        synchronized (CONTROLLERS) {
+            for (Map.Entry<PlayerAnimationController, ReviveClient.CarryAnimState> e : CONTROLLERS.entrySet()) {
+                PlayerAnimationController ctrl = e.getKey();
+                if (ctrl == null) continue;
+                Avatar av = ctrl.getAvatar();
+                if (!(av instanceof Player player)) continue;
+                ReviveClient.CarryAnimState desired = ReviveClient.getCarryAnimState(player);
+                if (desired == ReviveClient.CarryAnimState.NONE && ctrl.getAnimationState() != State.STOPPED) {
+                    ctrl.removeAllModifiers();
+                    ctrl.stop();
+                    e.setValue(ReviveClient.CarryAnimState.NONE);
+                }
+            }
+        }
+    }
+
+    private static Identifier idFor(ReviveClient.CarryAnimState state) {
+        return switch (state) {
+            case CARRIER_IDLE -> ANIM_CARRY_IDLE;
+            case CARRIER_WALK -> ANIM_CARRY_WALK;
+            case CARRIED_IDLE -> ANIM_CARRIED_IDLE;
+            case CARRIED_WALK -> ANIM_CARRIED_WALK;
+            case NONE -> null;
+        };
+    }
+
+    private static PlayState handleState(
+            AnimationController controller,
+            AnimationData data,
+            AnimationController.AnimationSetter setter
+    ) {
+        if (!(controller instanceof PlayerAnimationController pac)) return PlayState.STOP;
+        Avatar av = pac.getAvatar();
+        if (!(av instanceof Player player)) {
+            CONTROLLERS.put(pac, ReviveClient.CarryAnimState.NONE);
+            return PlayState.STOP;
+        }
+        ReviveClient.CarryAnimState desired = ReviveClient.getCarryAnimState(player);
+        Identifier targetId = idFor(desired);
+        if (targetId == null) {
+            CONTROLLERS.put(pac, ReviveClient.CarryAnimState.NONE);
+            return PlayState.STOP;
+        }
+        Animation targetAnim = PlayerAnimResources.getAnimation(targetId);
+        if (targetAnim == null) {
+            CONTROLLERS.put(pac, ReviveClient.CarryAnimState.NONE);
+            return PlayState.STOP;
+        }
+
+        ReviveClient.CarryAnimState prev = CONTROLLERS.getOrDefault(pac, ReviveClient.CarryAnimState.NONE);
+        if (pac.getAnimationState() == State.RUNNING && prev != ReviveClient.CarryAnimState.NONE && prev != desired) {
+            CONTROLLERS.put(pac, desired);
+            pac.replaceAnimationWithFade(AbstractFadeModifier.standardFadeIn(3, EasingType.EASE_IN_OUT_SINE), targetId, false);
+            return PlayState.CONTINUE;
+        }
+
+        CONTROLLERS.put(pac, desired);
+        RawAnimation raw = RAW_CACHE.computeIfAbsent(targetAnim, a -> RawAnimation.begin().thenLoop(a));
+        return setter.setAnimation(raw);
+    }
+}
+"""
+
+def _rot_zyx_y12(rx_deg, ry_deg, rz_deg):
+    rx = math.radians(-rx_deg)
+    ry = math.radians(-ry_deg)
+    rz = math.radians(rz_deg)
+    cx, sx = math.cos(rx), math.sin(rx)
+    cy, sy = math.cos(ry), math.sin(ry)
+    cz, sz = math.cos(rz), math.sin(rz)
+    x1, y1, z1 = 0.0, 12.0 * cx, 12.0 * sx
+    x2, y2, z2 = z1 * sy, y1, z1 * cy
+    x3 = x2 * cz - y2 * sz
+    y3 = x2 * sz + y2 * cz
+    z3 = z2
+    return (x3, y3, z3)
+
+def _sample_vec3_map(kf_map, t):
+    if not kf_map:
+        return [0.0, 0.0, 0.0]
+    if isinstance(kf_map, list):
+        return list(kf_map)
+    pts = sorted((float(k), v) for k, v in kf_map.items())
+    if t <= pts[0][0]:
+        return list(pts[0][1])
+    if t >= pts[-1][0]:
+        return list(pts[-1][1])
+    for i in range(len(pts) - 1):
+        t0, v0 = pts[i]
+        t1, v1 = pts[i + 1]
+        if t0 <= t <= t1:
+            alpha = 0.0 if t1 == t0 else (t - t0) / (t1 - t0)
+            return [v0[j] + (v1[j] - v0[j]) * alpha for j in range(3)]
+    return list(pts[-1][1])
+
+def build_pal_animations():
+    anim_src = r"C:\Users\katen\Desktop\Punchy animations Creator Folder\The_Nest_Animations"
+    out = {}
+
+    bc = json.load(open(os.path.join(anim_src, "being_carried.animation.json"), "r", encoding="utf-8"))
+    for _clip_name, clip in bc.get("animations", {}).items():
+        bones = clip.get("bones", {})
+        if "body" in bones:
+            bones["torso"] = bones.pop("body")
+        if "root" in bones:
+            rb = bones.pop("root")
+            pos_map = rb.get("position", {})
+            rot_map = rb.get("rotation", {})
+            times = sorted({float(k) for k in pos_map.keys()} | {float(k) for k in rot_map.keys()})
+            if not times:
+                times = [0.0]
+            new_pos = {}
+            new_rot = {}
+            for t in times:
+                ts = str(round(t, 4))
+                rx_pos, ry_pos, rz_pos = _sample_vec3_map(pos_map, t)
+                rx, ry, rz = _sample_vec3_map(rot_map, t)
+                dx, dy, dz = _rot_zyx_y12(rx, ry, rz)
+                new_pos[ts] = [round(rx_pos - dx, 4), round(ry_pos - 12.0 + dy, 4), round(rz_pos + dz, 4)]
+                new_rot[ts] = [round(rx, 4), round(ry, 4), round(rz, 4)]
+            bones["body"] = {"rotation": new_rot, "position": new_pos}
+    out["assets/nest_revive/player_animations/being_carried.animation.json"] = json.dumps(bc, indent=2)
+
+    cr = json.load(open(os.path.join(anim_src, "carrying.animation.json"), "r", encoding="utf-8"))
+    cr["parents"] = {
+        "head": "waist",
+        "torso": "waist",
+        "right_arm": "waist",
+        "left_arm": "waist",
+        "cape": "waist",
+        "elytra": "waist",
+    }
+    cr["model"] = {
+        "waist": {"pivot": [0, 12, 0]}
+    }
+    for clip_name, clip in cr.get("animations", {}).items():
+        bones = clip.get("bones", {})
+        if "body" in bones:
+            bones["torso"] = bones.pop("body")
+        if "waist" not in bones:
+            t_len = str(clip.get("animation_length", 2.4))
+            bones["waist"] = {
+                "rotation": {"0.0": [0, 0, 0], t_len: [0, 0, 0]},
+                "position": {"0.0": [0, 0, 0], t_len: [0, 0, 0]},
+            }
+        if clip_name == "carrying_idle":
+            t_len = str(clip.get("animation_length", 2.4))
+            for leg in ("right_leg", "left_leg"):
+                lb = bones.setdefault(leg, {})
+                if "rotation" not in lb:
+                    lb["rotation"] = {"0.0": [0, 0, 0], t_len: [0, 0, 0]}
+    out["assets/nest_revive/player_animations/carrying.animation.json"] = json.dumps(cr, indent=2)
+    return out
+
 java_paths = []
 for rel, content in FILES.items():
     full = os.path.join(SRC_DIR, rel.replace("/", os.sep))
@@ -2041,6 +2363,7 @@ for rel, content in FILES.items():
     java_paths.append(full)
 
 cp_jars = [MC_PATCHED, NF_UNIV]
+cp_jars.extend(glob.glob(os.path.join(ROOT, "pack", "mods", "PlayerAnimationLibMerged*.jar")))
 for pattern in [
     "net/neoforged/**/*.jar",
     "com/mojang/**/*.jar",
@@ -2066,10 +2389,13 @@ if res.returncode != 0:
     raise SystemExit(res.returncode)
 print("JAVAC SUCCEEDED!")
 
+pal_anims = build_pal_animations()
 out_jar = os.path.join(WORK, "nest_revive-1.0.0-neoforge-26.3.jar")
 with zipfile.ZipFile(out_jar, "w", zipfile.ZIP_DEFLATED) as zf:
     zf.writestr("META-INF/neoforge.mods.toml", MODS_TOML)
     zf.writestr("META-INF/accesstransformer.cfg", ACCESS_TRANSFORMER_CFG)
+    for res_path, res_text in pal_anims.items():
+        zf.writestr(res_path, res_text)
     for root_dir, _dirs, filenames in os.walk(CLS_DIR):
         for fn in filenames:
             full = os.path.join(root_dir, fn)

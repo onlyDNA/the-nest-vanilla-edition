@@ -8,7 +8,7 @@
   "alt_launcher_sha256": "76aca656110a63908f30a07c66c07b25a800b8acb68e2521e028d88b8592cd4c",
   "alt_launcher_url": "https://raw.githubusercontent.com/onlyDNA/the-nest-vanilla-edition/main/release/The%20Nest%20Alt%20Launcher.exe",
   "server_address": "thenestmc.duckdns.org:25565",
-  "generated_at": "2026-11-28T23:33:51Z",
+  "generated_at": "2026-12-03T11:51:22Z",
   "mc_version": "26.3",
   "neoforge_version": "26.3.0.103",
   "asset_index": "34",
@@ -18,8 +18,8 @@
     "resourcepacks",
     "defaultconfigs"
   ],
-  "total_files": 502,
-  "total_bytes": 642679070,
+  "total_files": 503,
+  "total_bytes": 642123808,
   "files": {
     "config/MouseTweaks.cfg": {
       "sha256": "4069ce1a439d8c37453c1b1e9f2037e0942674c7e48723a39b37eab245792ad4",
@@ -565,6 +565,10 @@
       "sha256": "cc1365b093c3d3db2149cfe811109174a9da05567616659ecbcbd20aff1b4b6f",
       "size": 2436
     },
+    "config/nest_revive.properties": {
+      "sha256": "2d102d80ba1446f5bf9498670de9de313a4ece6ca843de54e99b7896e1613ab9",
+      "size": 178
+    },
     "config/no-more-popups.json": {
       "sha256": "a8884742fa1fbbabd9f362a1eeed0f64e97e0fca3e0cbd46ed067e4825c204f1",
       "size": 441
@@ -1029,9 +1033,9 @@
       "sha256": "c4d7560a0844f31c6a6c8e3da7e4247ae6e93ec0c162d5e3c87bd7588d283268",
       "size": 68371
     },
-    "mods/ContinuityNeoForge-3.0.11-26.3.jar": {
-      "sha256": "18d29d1c46b88c246fd5b57178ad386054a3220e87eb3ffe530590bfeaf43a8b",
-      "size": 1014397
+    "mods/ContinuityNeoForge-3.0.12+26.3.jar": {
+      "sha256": "8fea043eb7ae8f2a4b05b27f0f2fb02921ce29cd1a3525c09c02cce23ccda81a",
+      "size": 1010037
     },
     "mods/Controlling-neoforge-26.3-26.3.4.jar": {
       "sha256": "cfe916fb50c29749b8aa354f104689080a204a154743d701c8d65568af4368b5",
@@ -1161,9 +1165,9 @@
       "sha256": "967315e636e65dc8ee3a3ae02f1719147512c2ebb3b36482c72b43f74f8a4e06",
       "size": 3481102
     },
-    "mods/SubtleEffects-neoforge-26.3-1.15.2.jar": {
-      "sha256": "5dc708d2d0b46dd6936a5a7909e6929ec918f7f81bbe99f13994a4b7c1747dfa",
-      "size": 3531697
+    "mods/SubtleEffects-neoforge-26.3-1.15.3.jar": {
+      "sha256": "271196bb936c1239e030c957a219f84a6aaecc236ef2e44175ba966858549296",
+      "size": 3533718
     },
     "mods/Terralith_v2.6.5+26.3-neoforge.jar": {
       "sha256": "306461c39a5d45373ea6ff74e3f7ca453b49f8bb48fc2c531c84e6aa8d96d780",
@@ -1181,9 +1185,9 @@
       "sha256": "0372befe05df9eb93150f438c18716d6031d8f84c0d494d8ff32e4619448ba11",
       "size": 17793
     },
-    "mods/TreadLightly-1.1.1-26.3-neoforge.jar": {
-      "sha256": "bb78d5518349855bdd52e1f11a5d6dc95d9bd992266293820badc72a059e689a",
-      "size": 5448307
+    "mods/TreadLightly-1.2.0+26.3-neoforge.jar": {
+      "sha256": "01a58f45f95c5f57e0cc273036637ec823a456415a479f478d2559eed1161808",
+      "size": 5461164
     },
     "mods/[26.3] SecurityCraft v1.10.2.1-beta4.jar": {
       "sha256": "44cc7a75a4c7ae3cd66f33366da736e5ad51b0e8da3353b6f1335d0b9ade31aa",
@@ -1237,9 +1241,9 @@
       "sha256": "00753aca7152a7d27ab22f9d8d46024273cf4c077428eedcefc6bea29adab38b",
       "size": 4119030
     },
-    "mods/chat_heads-1.3.2-neoforge-26.3.jar": {
-      "sha256": "17b67ed8dc865cf63abb55f52e29bcc86b206b0b2d11efae66b188b347d34b24",
-      "size": 101599
+    "mods/chat_heads-1.3.3-neoforge-26.3.jar": {
+      "sha256": "46dc8878de90fc230f0c20cefa71482a82e58f067666b0c5f388a5e1350eeaf5",
+      "size": 101615
     },
     "mods/chatanimation-neoforge-1.3.5+mc26.3.jar": {
       "sha256": "783612a5db12a455763bffe343e3bcd365b27463e7c67d8363a51f5c97a9f66d",
@@ -1249,9 +1253,9 @@
       "sha256": "08adeaebf24a9d7e894f0ec86d5938a2ef4130f3fac602492b06866bba9c8ea6",
       "size": 8010692
     },
-    "mods/cloth-config-neoforge-26.3.159.jar": {
-      "sha256": "24adcf323c6a439226aced11d2cd4f8e6e629b82de6f1c7d71a7b9ba37ebf81d",
-      "size": 1135657
+    "mods/cloth-config-neoforge-26.3.161.jar": {
+      "sha256": "686949ecc2fb5b7f55d56e26f249195bc5c877b00cf373bb113f0bb503554888",
+      "size": 1135678
     },
     "mods/corpse-neoforge-1.1.22+26.3.jar": {
       "sha256": "03109a81370c2515562ff06e777315aa979e0fe11f6025e513f94c5e1cf53a90",
@@ -1333,25 +1337,25 @@
       "sha256": "6ddb9dfe0df0446b4a6479d1454067b2a9729df715986a6ad74ef8afc0b95884",
       "size": 328465
     },
-    "mods/elytratrims-neoforge-4.9.3-26.3.jar": {
-      "sha256": "7b8a8b317da803fc850fb9e55127610b12d534837bab6b86972dd3eceece4a4c",
-      "size": 4222996
+    "mods/elytratrims-neoforge-4.9.6+26.3.jar": {
+      "sha256": "c299feea8bc8d12a4ff13ffd83c8ba322f2f651ead5cf75f43082ceab9de6c81",
+      "size": 4224446
     },
     "mods/emotecraft-for-MC26.3-3.5.0-b.build.179.jar": {
       "sha256": "07b1a42fc45c660bca92c74b8bcb4c5b017df8682bb4a3f32419753466b0e458",
       "size": 2252073
     },
-    "mods/entity_model_features-3.3.12-26.3-neoforge.jar": {
-      "sha256": "1e3ca8fb77599d1286e9ba5c6a0d7ec131f2a38b9ce0d42376f97ad2ec2e3f70",
-      "size": 665542
+    "mods/entity_model_features-3.3.15-26.3-neoforge.jar": {
+      "sha256": "6d27bfcba4438cea7a9b981248137aed4d9866d9a5e3e16d5d26b8933d307a0a",
+      "size": 677915
     },
-    "mods/entity_texture_features-7.2.7-26.3-neoforge.jar": {
-      "sha256": "bba2e8764cc0d7463ea70c187ab1d3b2679a6f4331863d16f839cf5ad175fec6",
-      "size": 798826
+    "mods/entity_texture_features-7.2.8-26.3-neoforge.jar": {
+      "sha256": "ec3a7a68aa2b3c066e00651eedceb6edc3beedc4ffdcf2c6397a86070dce6008",
+      "size": 807242
     },
-    "mods/entityculling-neoforge-1.12.1-mc26.3.jar": {
-      "sha256": "054b156acd78b8cb257874b89f35cb8503b10a79f8eccfb223a4df4b233bc4be",
-      "size": 1511988
+    "mods/entityculling-neoforge-1.12.2-mc26.3.jar": {
+      "sha256": "ac77eb0c483365409a76ba8e880755579414903794e48f171d6ec0473b4d1225",
+      "size": 1512642
     },
     "mods/epherolib-neoforge-26.3-1.3.0.jar": {
       "sha256": "c7965e5cf81e265e7e89d6746d940d5e0a2bf76d279591bc908c3401e353a0c9",
@@ -1441,9 +1445,9 @@
       "sha256": "49bd1a8f96720c9bc21b0db67047657d9f57667dbf20d09a7466a0349b51a99c",
       "size": 7774399
     },
-    "mods/lithium-neoforge-0.26.3+mc26.3.jar": {
-      "sha256": "03eae4f0908f1ff9705143e54efbe92b4da4634b0a0f601fa86b7f3bd704dda4",
-      "size": 908506
+    "mods/lithium-neoforge-0.26.4+mc26.3.jar": {
+      "sha256": "948ed03301f0b9a477e79775cd311485857da3f1444a0bcc33627da08b3170ea",
+      "size": 910143
     },
     "mods/lithostitched-2.0.6-neoforge-26.3.jar": {
       "sha256": "88241e12586f8a04271b68c02300e1b02ec2c0098e3a0add879398a14c6e271d",
@@ -1554,8 +1558,8 @@
       "size": 50150
     },
     "mods/nest_revive-1.0.0-neoforge-26.3.jar": {
-      "sha256": "e00fd020376c8011bda46d2b73e41822f6024f8ce5966501f05e88802355e2b8",
-      "size": 39104
+      "sha256": "955f91f65bb981becfdd4a1ee378fefc86d3b7d9c9e15f8b9da2146014493bc4",
+      "size": 56063
     },
     "mods/nest_screens-1.0.0-neoforge-26.3.jar": {
       "sha256": "319fc4631ba2e6d9ecaf3e7d060b34b44541f0d8a42da855ee468462efacceed",
@@ -1577,9 +1581,9 @@
       "sha256": "c46023514d5013cdb38642b156b219471e1ca363e8da05b32685b2840d8ad71d",
       "size": 365896
     },
-    "mods/polymorph_plus-neoforge-1.5.0-26.3.0.jar": {
-      "sha256": "e5604bca1076e9fa03b2b92e74bbebfdcba3f449ac0cf58a5537115f52918caf",
-      "size": 281699
+    "mods/polymorph_plus-neoforge-1.5.1+26.3.0.jar": {
+      "sha256": "61b36e36ad5b4c5257550690631ece7f937ef718893135be6237b8b0e6838483",
+      "size": 290223
     },
     "mods/punchy-3.2b-neoforge-26.3.jar": {
       "sha256": "e306fb33eda46f1190c88711508cd00c513ad18d709c9df172af86097f84005f",
@@ -1589,9 +1593,9 @@
       "sha256": "da137f71ac36cbd2300e1ed03a2fd6a6c70d295c7398bb71cefdf9023a24440f",
       "size": 1216287
     },
-    "mods/puzzleslib-v26.3.18-mc26.3.x-neoforge.jar": {
-      "sha256": "594fcf403ff2ffd2488429522dce570277b418c3e038dbc753567154f79cd157",
-      "size": 1037551
+    "mods/puzzleslib-v26.3.19-mc26.3.x+neoforge.jar": {
+      "sha256": "cb1925507a7f5d3b6620f96ef8f239acae4c46dddf29d62b24488afd36c33903",
+      "size": 1040294
     },
     "mods/rechiseled-1.2.6a-neoforge-mc26.3.jar": {
       "sha256": "a7cab3429a5da559dc7925299005be1b996d82fdf4620046da182a6a6de539c2",
@@ -1613,9 +1617,9 @@
       "sha256": "abe79fca78ab6111b5a4bd442da1444af57c767a381fb42188f4f8d05b5373cf",
       "size": 3745028
     },
-    "mods/servercore-neoforge-1.5.20+26.3.jar": {
-      "sha256": "d4f1ea7ae1f8ba83e37808d2090bcc55606f6c46b90ded6af7a68bb144c93bd4",
-      "size": 2103232
+    "mods/servercore-neoforge-1.5.21+26.3.jar": {
+      "sha256": "b5d67c750aa045c033e345f07a4a9c4a6d8a8f99931a2ce852997450414e006d",
+      "size": 1467229
     },
     "mods/shatterlib-neoforge-0.7.0-beta.5-26.3.jar": {
       "sha256": "46372e832a9d867f2ed1bed50d0d0445f9f6728b255dc6a4ddfd17f6d9302da2",
@@ -1665,9 +1669,9 @@
       "sha256": "a70fe2d83f3cf890640fb0a6402890d62e8d1b9b3b0d1c199b3bbad21ca71700",
       "size": 622637
     },
-    "mods/swinginglanterns-neoforge-26.3-2.1.0.jar": {
-      "sha256": "98b9a1b4ff519e48e27b4c7b7f6571079d622a919230e73511dfbe3d6f0301b3",
-      "size": 2104560
+    "mods/swinginglanterns-neoforge-26.3-2.1.1.jar": {
+      "sha256": "ff2cf0f51ee171e6d2a277ee6f44409dc763f34f21c9fa3b3a62de326b0d2f60",
+      "size": 2121812
     },
     "mods/tctcore-2.2-neoforge-26.3.jar": {
       "sha256": "67b2e822f2bcc94ad40536528ca67fb275d80099e0437cecf300523aa80e47b0",
